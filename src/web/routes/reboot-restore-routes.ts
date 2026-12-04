@@ -39,6 +39,7 @@ import { getLocalModelService } from '../../local-model/install-job.js';
 import { rebootRestoreRegistry } from '../reboot-restore-registry.js';
 import { rejectAlreadyLive, type RebootRestoreEntry, type RebootRestoreRejection } from '../../reboot-restore.js';
 import { clampEnvOverridesForOwner } from '../../session-env-clamp.js';
+import { prepareOpenCodeLaunch } from '../../ocp-session.js';
 import { Session } from '../../session.js';
 import { resolveClaudeModeForUsername } from '../../user-store.js';
 import { getCli } from '../../config/cli-registry/registry.js';
@@ -181,6 +182,19 @@ export function registerRebootRestoreRoutes(app: FastifyInstance, ctx: RebootRes
         }
         try {
           const saved = entry.state;
+          // A restored OpenCode session keeps its conversation id but gets a
+          // FRESH proxy: the one it held before the reboot may be cooling now.
+          // OCP enabled + no ready proxy refuses the restore (the entry stays on
+          // offer) rather than relaunching it direct behind the operator's back.
+          const openCodeLaunch = await prepareOpenCodeLaunch(saved.mode ?? '', saved.openCodeConfig, {
+            remote: !!saved.remote,
+            docker: !!saved.docker,
+          });
+          if (!openCodeLaunch.ok) {
+            failures.push({ sessionId: entry.sessionId, reason: 'ocp-not-ready' });
+            console.warn(`[reboot-restore] ${entry.sessionId} is not rebuilt: ${openCodeLaunch.message}`);
+            continue;
+          }
           const claudeModeConfig = await ctx.getClaudeModeConfig();
           const session = new Session({
             // The old id is reused on purpose: a pinned record, subagent parents,
@@ -213,6 +227,7 @@ export function registerRebootRestoreRoutes(app: FastifyInstance, ctx: RebootRes
             effort: saved.effort,
             model: saved.model,
             advisorModel: saved.advisorModel,
+            openCodeConfig: openCodeLaunch.config,
             attachmentHistory:
               (saved as { __attachmentHistory?: SessionAttachmentHistoryItem[] }).__attachmentHistory ??
               saved.attachmentHistory,

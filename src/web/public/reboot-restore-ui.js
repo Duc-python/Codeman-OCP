@@ -42,6 +42,8 @@ function rebootSkipReason(reason) {
       return 'session limit reached';
     case 'local-model-not-ready':
       return 'the local model is not ready';
+    case 'ocp-not-ready':
+      return 'OCP has no proxy ready';
     case 'rebuild-failed':
       return 'the agent would not start';
     default:

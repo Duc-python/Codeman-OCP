@@ -143,8 +143,17 @@ describe('resumeHistorySession: row retirement is gated on actual continuation',
     expect(deleteCalls(fetchMock)).toEqual([]);
   });
 
+  it('retires the old row for opencode and resumes its deterministic ses_ id', async () => {
+    const app = makeApp();
+    await app.resumeHistorySession.call(app, 'old-id', '/repo', 'w1-repo', 'opencode');
+
+    // OpenCode names conversations `ses_<id>`; a boolean `continueSession`
+    // was rejected by the string-typed schema and never resumed the row.
+    expect(createBody(fetchMock).openCodeConfig).toEqual({ continueSession: 'ses_old-id' });
+    expect(deleteCalls(fetchMock)).toEqual(['/api/sessions/old-id?killMux=true']);
+  });
+
   it.each([
-    ['opencode', 'openCodeConfig'],
     ['pi', 'piConfig'],
     ['grok', 'grokConfig'],
     ['copilot', 'copilotConfig'],

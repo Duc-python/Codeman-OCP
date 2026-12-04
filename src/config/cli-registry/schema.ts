@@ -351,6 +351,7 @@ const capabilitiesSchema = z
     stripInkBloat: z.boolean(),
     ralph: z.boolean(),
     respawn: z.boolean(),
+    ocpProxy: z.boolean().optional(),
     effort: z.boolean(),
     agentSkillInjection: z.boolean(),
     // A closed list on purpose: it decides where the server WRITES, and this file is

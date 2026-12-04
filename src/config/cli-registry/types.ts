@@ -686,6 +686,13 @@ export interface CliCapabilities {
   stripInkBloat: boolean;
   ralph: boolean;
   respawn: boolean;
+  /**
+   * The CLI can be launched through OCP's proxy pool (`ocp tui --proxy …`).
+   * OpenCode is the only one today. This is the data form of
+   * `mode === 'opencode'` for session-level proxy rotation, so Session, routes
+   * and the dead-pane recovery path never branch on the id. Absent = no OCP.
+   */
+  ocpProxy?: boolean;
   effort: boolean;
   /**
    * Codeman may write its agent skill (`skills/codeman`) into this CLI's workspace and

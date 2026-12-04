@@ -136,6 +136,8 @@ export interface RebootRestoreRejection {
     | 'capacity-reached'
     /** The session ran on the model Codeman runs on this Mac, and that model cannot be started on right now. */
     | 'local-model-not-ready'
+    /** An OpenCode session could not get an OCP proxy at restore time. */
+    | 'ocp-not-ready'
     | 'rebuild-failed';
 }
 

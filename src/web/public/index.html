@@ -1623,6 +1623,34 @@
                 </div>
               </div>
 
+              <div class="set-group" id="sessionOcpGroup" style="display: none;">
+                <div class="set-group-head"><h4>OCP proxy</h4></div>
+                <div class="set-group-body">
+                  <div class="set-row">
+                    <div class="set-row-text">
+                      <span class="set-row-label">Current proxy</span>
+                      <span class="set-row-desc" id="modalOcpProxyStatus" data-i18n-skip>Not assigned.</span>
+                    </div>
+                    <div class="set-row-actions">
+                      <button type="button" class="btn-toolbar btn-sm" id="modalOcpRotateBtn" onclick="app.rotateSessionProxy()">Change proxy</button>
+                    </div>
+                  </div>
+                  <div class="set-row">
+                    <div class="set-row-text">
+                      <span class="set-row-label">Auto-rotate on quota</span>
+                      <span class="set-row-desc">App-wide. When a turn hits a quota wall or a dead proxy, report it, pick the next proxy, respawn the same conversation and send the resume prompt. A manual change does not mark the old proxy as limited.</span>
+                    </div>
+                    <label class="switch switch-sm"><input type="checkbox" id="modalOcpAutoRotate" onchange="app.saveOcpAutoRotate(this.checked)"><span class="slider"></span></label>
+                  </div>
+                  <div class="set-row">
+                    <div class="set-row-text">
+                      <span class="set-row-label">Pool</span>
+                      <span class="set-row-desc" id="modalOcpPoolStatus" data-i18n-skip>Not loaded.</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
               <div class="set-group">
                 <div class="set-group-head"><h4>Context window</h4></div>
                 <div class="set-group-body">
@@ -3000,6 +3028,75 @@
                       <span class="set-row-desc">Write Codeman's agent skill into each new session's folder, where that CLI looks for skills, so the agent in it can start workers in any installed CLI, send them prompts and wait for results. Every CLI except Pi, GitHub Copilot and a plain shell. On by default. The copy ignores itself in git, so your repository never lists it as a new file. Off stops new copies but removes none: <code>codeman skill uninstall --case &lt;name&gt;</code> does that.</span>
                     </div>
                     <label class="switch switch-sm"><input type="checkbox" id="appSettingsAgentSkill"><span class="slider"></span></label>
+                  </div>
+                </div>
+              </div>
+
+              <div class="set-group" id="ocpGroup">
+                <div class="set-group-head"><h4>OpenCode via OCP</h4><span class="set-scope">synced</span></div>
+                <div class="set-group-body">
+                  <div class="set-row" data-search="opencode ocp proxy quota rotate">
+                    <div class="set-row-text">
+                      <span class="set-row-label">Run OpenCode through OCP</span>
+                      <span class="set-row-desc">Every local OpenCode session is launched as <code>ocp tui</code>, pinned to one proxy from the pool. When OCP is on and cannot supply a proxy, Codeman refuses the launch instead of running OpenCode directly. Remote and Docker sessions keep the plain CLI. Requires <code>ocp</code> in WSL.</span>
+                    </div>
+                    <label class="switch switch-sm"><input type="checkbox" id="appSettingsOcpEnabled"><span class="slider"></span></label>
+                  </div>
+                  <div class="set-row" data-search="opencode ocp auto rotate quota limit proxy">
+                    <div class="set-row-text">
+                      <span class="set-row-label">Auto-rotate on quota</span>
+                      <span class="set-row-desc">When an OpenCode turn hits a free-usage limit or a dead proxy, mark the proxy, pick the next one, respawn the same conversation and send the resume prompt.</span>
+                    </div>
+                    <label class="switch switch-sm"><input type="checkbox" id="appSettingsOcpAutoRotate"><span class="slider"></span></label>
+                  </div>
+                  <div class="set-row">
+                    <div class="set-row-text">
+                      <span class="set-row-label">Connection</span>
+                      <span class="set-row-desc" id="ocpStatusText" data-i18n-skip>Not checked. Save the settings, then test.</span>
+                    </div>
+                    <button type="button" class="btn-toolbar btn-sm" id="ocpStatusBtn" onclick="app.testOcpStatus()">Test</button>
+                  </div>
+                  <div class="set-row has-field" data-search="opencode ocp binary executable path">
+                    <div class="set-row-text">
+                      <span class="set-row-label">OCP binary</span>
+                      <span class="set-row-desc">Name on <code>PATH</code> or an absolute path. Default <code>ocp</code>.</span>
+                    </div>
+                    <input type="text" id="appSettingsOcpBin" class="set-input" placeholder="ocp" maxlength="300">
+                  </div>
+                  <div class="set-row has-field" data-search="opencode ocp config dir proxies state">
+                    <div class="set-row-text">
+                      <span class="set-row-label">OCP config directory</span>
+                      <span class="set-row-desc">Optional <code>OCP_CONFIG_DIR</code>. Leave empty for <code>~/.config/ocp</code>.</span>
+                    </div>
+                    <input type="text" id="appSettingsOcpConfigDir" class="set-input" placeholder="~/.config/ocp" maxlength="500">
+                  </div>
+                  <div class="set-row has-field" data-search="opencode ocp max rotations limit">
+                    <div class="set-row-text">
+                      <span class="set-row-label">Max rotations per 15 min</span>
+                      <span class="set-row-desc">Per session. Stops a pool-wide outage from respawning forever.</span>
+                    </div>
+                    <input type="number" id="appSettingsOcpMaxRotations" class="set-input" min="1" max="20" step="1" placeholder="3">
+                  </div>
+                  <div class="set-row has-field" data-search="opencode ocp resume prompt continue">
+                    <div class="set-row-text">
+                      <span class="set-row-label">Resume prompt</span>
+                      <span class="set-row-desc">Sent to the same OpenCode session after a rotation respawn. Default <code>continue</code>.</span>
+                    </div>
+                    <input type="text" id="appSettingsOcpResumePrompt" class="set-input" placeholder="continue" maxlength="200">
+                  </div>
+                  <div class="set-row has-field" data-search="opencode ocp timeout pick">
+                    <div class="set-row-text">
+                      <span class="set-row-label">Pick timeout (ms)</span>
+                      <span class="set-row-desc">How long one <code>ocp pick</code> may take before the launch is refused. Default 15000.</span>
+                    </div>
+                    <input type="number" id="appSettingsOcpPickTimeoutMs" class="set-input" min="1000" max="60000" step="1000" placeholder="15000">
+                  </div>
+                  <div class="set-row" data-search="opencode only mode restrict claude codex">
+                    <div class="set-row-text">
+                      <span class="set-row-label">OpenCode only</span>
+                      <span class="set-row-desc">Restrict agent launches to OpenCode. Shell sessions stay available for Codeman's internal work. Other CLI modes are refused by the API and hidden from the run menu.</span>
+                    </div>
+                    <label class="switch switch-sm"><input type="checkbox" id="appSettingsOpencodeOnly"><span class="slider"></span></label>
                   </div>
                 </div>
               </div>

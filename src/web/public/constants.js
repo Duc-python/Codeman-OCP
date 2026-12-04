@@ -1852,6 +1852,7 @@ const SSE_EVENTS = {
   SESSION_STATUS_TELEMETRY: 'session:statusTelemetry',
   SESSION_PROMPT_CACHE: 'session:promptCache',
   SESSION_KEEP_WARM: 'session:keepWarm',
+  SESSION_OPENCODE_PROXY: 'session:openCodeProxy',
 
   // Scheduled runs
   SCHEDULED_CREATED: 'scheduled:created',

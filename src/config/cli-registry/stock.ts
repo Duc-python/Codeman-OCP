@@ -517,10 +517,31 @@ const OPENCODE: CliEntry = {
       model: { type: 'token', pattern: 'model' },
       resumeId: { type: 'token', pattern: 'id' },
       forkSession: { type: 'bool' },
+      /**
+       * `ocp` runs `opencode --standalone` through the proxy pool; `opencode` is
+       * the plain binary, kept for rollback and for environments without OCP.
+       * The default stays `opencode` so an install that has not opted in keeps
+       * its exact old command.
+       */
+      launcher: { type: 'enum', values: ['opencode', 'ocp'], default: 'opencode' },
+      /** Key only; `ocp` resolves the URL/credentials from its own proxy file. */
+      proxyKey: { type: 'token', pattern: 'proxy-key' },
     },
     variants: [
       {
+        id: 'ocp',
+        when: { param: 'launcher', is: 'ocp' },
+        args: [
+          { lit: 'ocp' },
+          { lit: 'tui' },
+          { flag: '--proxy', valueFrom: 'proxyKey', when: { param: 'proxyKey', state: 'set' } },
+          { flag: '--session', valueFrom: 'resumeId', when: { param: 'resumeId', state: 'set' } },
+          { flag: '--model', valueFrom: 'model', when: { param: 'model', state: 'set' } },
+        ],
+      },
+      {
         id: 'default',
+        when: { not: { param: 'launcher', is: 'ocp' } },
         args: [
           { lit: 'opencode' },
           { flag: '--model', valueFrom: 'model', when: { param: 'model', state: 'set' } },
@@ -559,6 +580,7 @@ const OPENCODE: CliEntry = {
     // `alternate_on=1`, `history_size=0`), so a pane keeps no local history and the
     // wheel is turned into page keys or it does nothing at all (#555).
     transcriptPageKeys: true,
+    ocpProxy: true,
     // Measured on a live opencode 1.3.0 pane (capture-pane every 250-300 ms through real
     // turns at 40, 60, 120 and 200 columns, plus the raw PTY stream, 2026-10-09). Every
     // composer row starts with a `┃` bar, and the submitted prompt lands in the transcript

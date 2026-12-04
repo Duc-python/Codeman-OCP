@@ -124,6 +124,8 @@ export const SessionStatusTelemetry = 'session:statusTelemetry' as const;
 export const SessionPromptCache = 'session:promptCache' as const;
 /** The prompt-cache keep-warm's status for one session changed (`{ sessionId, ...KeepWarmStatus }`). */
 export const SessionKeepWarm = 'session:keepWarm' as const;
+/** OCP proxy state changed for an OpenCode session (`{ sessionId, key?, status, event, ... }`). */
+export const SessionOpenCodeProxy = 'session:openCodeProxy' as const;
 
 // ─── Session: Ralph ──────────────────────────────────────────────────────────
 
@@ -544,6 +546,7 @@ export const SseEvent = {
   SessionStatusTelemetry,
   SessionPromptCache,
   SessionKeepWarm,
+  SessionOpenCodeProxy,
 
   // Session: Ralph
   SessionRalphLoopUpdate,

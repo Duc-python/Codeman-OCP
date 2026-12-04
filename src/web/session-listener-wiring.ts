@@ -45,6 +45,7 @@ export interface SessionListenerRefs {
   working: () => void;
   idle: () => void;
   watchingChanged: () => void;
+  openCodeProxyChanged: (data: unknown) => void;
   blockedChanged: (blocked: boolean, frame: string | null) => void;
   displayModelChanged: () => void;
   taskCreated: (task: BackgroundTask) => void;
@@ -290,6 +291,18 @@ export function createSessionListeners(session: Session, deps: SessionListenerDe
      */
     watchingChanged: () => {
       deps.broadcastSessionStateDebounced(session.id);
+    },
+
+    /**
+     * OCP proxy rotation lifecycle. The session state already carries
+     * `openCodeProxy`, so the debounced state broadcast is the durable path;
+     * the dedicated event lets an open banner react immediately instead of
+     * waiting for the debounce.
+     */
+    openCodeProxyChanged: (data) => {
+      deps.broadcast(SseEvent.SessionOpenCodeProxy, { sessionId: session.id, ...(data as object) });
+      deps.broadcastSessionStateDebounced(session.id);
+      deps.persistSessionState(session);
     },
 
     /**
@@ -550,6 +563,7 @@ export function attachSessionListeners(session: Session, refs: SessionListenerRe
   session.on('working', refs.working);
   session.on('idle', refs.idle);
   session.on('watchingChanged', refs.watchingChanged);
+  session.on('openCodeProxyChanged', refs.openCodeProxyChanged);
   session.on('blockedChanged', refs.blockedChanged);
   session.on('displayModelChanged', refs.displayModelChanged);
   session.on('taskCreated', refs.taskCreated);
@@ -589,6 +603,7 @@ export function detachSessionListeners(session: Session, refs: SessionListenerRe
   session.off('working', refs.working);
   session.off('idle', refs.idle);
   session.off('watchingChanged', refs.watchingChanged);
+  session.off('openCodeProxyChanged', refs.openCodeProxyChanged);
   session.off('blockedChanged', refs.blockedChanged);
   session.off('displayModelChanged', refs.displayModelChanged);
   session.off('taskCreated', refs.taskCreated);

@@ -4061,8 +4061,17 @@ Object.assign(CodemanApp.prototype, {
       // `continuesSomething` below is what keeps their row from being retired
       // for a resume that didn't actually continue anything.
       const codexResumeId = effectiveMode === 'codex' ? resumeId : undefined;
-      const modeConfig =
-        modeConfigKey
+      // OpenCode names a conversation with `ses_<id>` (the server derives the same
+      // id from a new Codeman session). Sending `true` here was rejected by the
+      // string-typed schema; send the OLD row's deterministic id instead, so the
+      // resumed session opens the conversation the row came from.
+      const openCodeResumeId =
+        effectiveMode === 'opencode'
+          ? `ses_${String(sessionId).replace(/[^a-zA-Z0-9_-]/g, '')}`
+          : undefined;
+      const modeConfig = openCodeResumeId
+        ? { openCodeConfig: { continueSession: openCodeResumeId } }
+        : modeConfigKey
           ? { [modeConfigKey]: { continueSession: true } }
           : effectiveMode === 'deepseek'
             ? { deepSeekConfig: { resumeSession: true } }

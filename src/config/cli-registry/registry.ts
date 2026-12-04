@@ -219,6 +219,11 @@ export function getCli(id: string): CliEntry | undefined {
   return listClis().find((e) => (e.id as string) === id);
 }
 
+/** True when the CLI can be launched through OCP's proxy pool (`capabilities.ocpProxy`). */
+export function supportsOcpProxy(id: string): boolean {
+  return getCli(id)?.capabilities.ocpProxy === true;
+}
+
 /** Every enabled entry's id, in registry order. */
 export function enabledCliIds(): string[] {
   return enabledClis().map((e) => e.id as string);

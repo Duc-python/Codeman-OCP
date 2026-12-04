@@ -509,12 +509,28 @@ export interface OpenCodeConfig {
   model?: string;
   /** Whether to auto-allow all tool executions (sets permission.* = allow) */
   autoAllowTools?: boolean;
-  /** Session ID to continue from */
+  /**
+   * OpenCode session id to continue. Codeman mints `ses_<its own session id>` for
+   * every OpenCode session, so a respawn continues the same conversation without
+   * relying on OpenCode's shared "most recent session" cursor.
+   */
   continueSession?: string;
   /** Whether to fork when continuing (branch the conversation) */
   forkSession?: boolean;
   /** Custom inline config JSON (passed via OPENCODE_CONFIG_CONTENT) */
   configContent?: string;
+  /**
+   * Which binary launches the session. `opencode` is the plain CLI; `ocp` wraps
+   * it with the proxy pool and is what an OCP-enabled install uses. Kept as a
+   * launch parameter rather than a separate SessionMode so every OpenCode
+   * capability (TUI patterns, session id, resume) stays in one place.
+   */
+  launcher?: 'opencode' | 'ocp';
+  /**
+   * The proxy key (`host:port`) `ocp` should use. Never a URL: `ocp` resolves
+   * the credential-bearing URL from its own 0600 proxy file.
+   */
+  proxyKey?: string;
 }
 
 /** Codex (OpenAI CLI) browser rendering strategy. Hybrid TUI is the only supported mode. */
@@ -1051,6 +1067,17 @@ export interface SessionState {
   autoResumeEnabled?: boolean;
   /** Pending usage-limit auto-resume fire time (epoch ms), if armed */
   autoResumeAt?: number;
+  /**
+   * OCP proxy state for an OpenCode session. The key is `host:port` only; the
+   * credential-bearing URL never reaches the browser. `retryAt` is set while
+   * the whole pool is cooling and a scheduled retry is armed.
+   */
+  openCodeProxy?: {
+    key?: string;
+    status: 'idle' | 'rotating' | 'exhausted' | 'failed';
+    retryAt?: number;
+    lastError?: string;
+  };
   /**
    * Prompt-cache state of the main conversation as Claude Code last reported it on the
    * statusline (v2.1.251+), fed by `POST /api/status-telemetry`. Absent until the first

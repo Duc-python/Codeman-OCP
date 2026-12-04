@@ -728,6 +728,17 @@ Object.assign(CodemanApp.prototype, {
     // for them means no tab alerts in any workspace Codeman did not scaffold.
     document.getElementById('appSettingsWorkspaceHooks').checked = settings.workspaceHooksEnabled !== false;
     document.getElementById('appSettingsPinCliSessionName').checked = settings.pinCliSessionName === true;
+    // OCP (oc-quota): OFF by default, so an instance that never opted in keeps
+    // launching plain OpenCode. Auto-rotate defaults ON because enabling OCP is
+    // itself the opt-in to proxy rotation.
+    document.getElementById('appSettingsOcpEnabled').checked = settings.ocpEnabled === true;
+    document.getElementById('appSettingsOcpAutoRotate').checked = settings.ocpAutoRotate !== false;
+    document.getElementById('appSettingsOcpBin').value = settings.ocpBin ?? '';
+    document.getElementById('appSettingsOcpConfigDir').value = settings.ocpConfigDir ?? '';
+    document.getElementById('appSettingsOcpMaxRotations').value = settings.ocpMaxRotations ?? 3;
+    document.getElementById('appSettingsOcpResumePrompt').value = settings.ocpResumePrompt ?? 'continue';
+    document.getElementById('appSettingsOcpPickTimeoutMs').value = settings.ocpPickTimeoutMs ?? 15000;
+    document.getElementById('appSettingsOpencodeOnly').checked = settings.opencodeOnly === true;
     document.getElementById('appSettingsClaudeModel').value = settings.claudeModel ?? '';
     document.getElementById('appSettingsOpusContext1m').checked = settings.opusContext1mEnabled ?? false;
     document.getElementById('appSettingsRemoteAutoReconnect').checked = settings.remoteAutoReconnect ?? true;
@@ -3241,6 +3252,17 @@ Object.assign(CodemanApp.prototype, {
       agentSkillEnabled: document.getElementById('appSettingsAgentSkill').checked,
       workspaceHooksEnabled: document.getElementById('appSettingsWorkspaceHooks').checked,
       pinCliSessionName: document.getElementById('appSettingsPinCliSessionName').checked,
+      // OCP (oc-quota). Empty text fields are replaced with the documented
+      // defaults rather than sent as '' (the schema rejects an empty binary and
+      // an empty resume prompt).
+      ocpEnabled: document.getElementById('appSettingsOcpEnabled').checked,
+      ocpAutoRotate: document.getElementById('appSettingsOcpAutoRotate').checked,
+      ocpBin: document.getElementById('appSettingsOcpBin').value.trim() || 'ocp',
+      ocpConfigDir: document.getElementById('appSettingsOcpConfigDir').value.trim(),
+      ocpMaxRotations: parseInt(document.getElementById('appSettingsOcpMaxRotations').value, 10) || 3,
+      ocpResumePrompt: document.getElementById('appSettingsOcpResumePrompt').value.trim() || 'continue',
+      ocpPickTimeoutMs: parseInt(document.getElementById('appSettingsOcpPickTimeoutMs').value, 10) || 15000,
+      opencodeOnly: document.getElementById('appSettingsOpencodeOnly').checked,
       claudeVoiceEnabled: document.getElementById('appSettingsClaudeVoice').checked,
       claudeModel: document.getElementById('appSettingsClaudeModel').value,
       opusContext1mEnabled: document.getElementById('appSettingsOpusContext1m').checked,
@@ -3565,6 +3587,12 @@ Object.assign(CodemanApp.prototype, {
       if (refusedAsNonAdmin) {
         this._keepServerSyncedSettings(settings, _prev);
         this.saveAppSettingsToStorage(settings);
+      }
+
+      // A freshly saved OpenCode-only switch takes effect on this page at once:
+      // the API now refuses other modes, so the Run button must follow.
+      if (!refusedAsNonAdmin && settings.opencodeOnly === true && this.runMode !== 'opencode') {
+        this.setRunMode('opencode');
       }
 
       // COD-55: the server refuses an unauthenticated public tunnel with a 403 — which
@@ -4226,6 +4254,40 @@ Object.assign(CodemanApp.prototype, {
     this.renderMobileOverview?.();
     const menu = document.getElementById('runModeMenu');
     if (menu) this._refreshRunModeAvailability?.(menu);
+  },
+
+  /** Settings → OpenCode via OCP → Test: read the pool through GET /api/ocp/status. */
+  async testOcpStatus() {
+    const el = document.getElementById('ocpStatusText');
+    const btn = document.getElementById('ocpStatusBtn');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Testing…';
+    }
+    try {
+      const status = await this._apiJson('/api/ocp/status');
+      if (!el) return;
+      if (!status?.enabled) {
+        el.textContent = status?.message || 'OCP is disabled in Settings.';
+        return;
+      }
+      if (!status.ok) {
+        el.textContent = status.message || status.error || 'ocp status failed.';
+        return;
+      }
+      const pool = status.pool || {};
+      const retry = pool.earliestCooldownAt
+        ? ` Earliest cooldown ends at ${new Date(pool.earliestCooldownAt).toLocaleTimeString()}.`
+        : '';
+      el.textContent = `${pool.total ?? 0} proxies: ${pool.ready ?? 0} ready, ${pool.limited ?? 0} limited, ${pool.dead ?? 0} dead/other cooling.${retry}`;
+    } catch (err) {
+      if (el) el.textContent = 'OCP status failed: ' + err.message;
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Test';
+      }
+    }
   },
 
   renderCliList() {
@@ -5371,6 +5433,12 @@ Object.assign(CodemanApp.prototype, {
         // Multi-user non-admin: their own run mode and presets, kept on this device, win over
         // the server's just applied (no-op otherwise; `codeman:me` below covers a late role).
         this._applyOwnSettings();
+
+        // OpenCode-only: the API refuses every other agent mode, so the Run
+        // button must not keep offering a mode that cannot launch.
+        if (merged.opencodeOnly === true && this.runMode !== 'opencode') {
+          this.setRunMode('opencode');
+        }
 
         return merged;
       }

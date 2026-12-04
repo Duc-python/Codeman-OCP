@@ -194,6 +194,7 @@ const _SSE_HANDLER_MAP = [
   [SSE_EVENTS.SESSION_STATUS_TELEMETRY, '_onSessionStatusTelemetry'],
   [SSE_EVENTS.SESSION_PROMPT_CACHE, '_onSessionPromptCache'],
   [SSE_EVENTS.SESSION_KEEP_WARM, '_onSessionKeepWarm'],
+  [SSE_EVENTS.SESSION_OPENCODE_PROXY, '_onSessionOpenCodeProxy'],
 
   // Scheduled runs
   [SSE_EVENTS.SCHEDULED_CREATED, '_onScheduledCreated'],
@@ -6788,6 +6789,46 @@ class CodemanApp {
   // Session Tabs
   // ═══════════════════════════════════════════════════════════════
 
+  /** Label for the OCP proxy badge: a normal key, a rotation in flight, or a problem. */
+  _openCodeProxyBadgeText(proxy) {
+    if (!proxy?.key) return '';
+    if (proxy.status === 'rotating') return 'OCP…';
+    if (proxy.status === 'exhausted' || proxy.status === 'failed') return 'OCP!';
+    return 'OCP';
+  }
+
+  /** The OCP badge in the full tab render; '' when the session has no proxy. */
+  _openCodeProxyBadgeHtml(session) {
+    const proxy = session?.openCodeProxy;
+    if (!proxy?.key) return '';
+    const title = `OCP proxy ${proxy.key}${proxy.lastError ? ` — ${proxy.lastError}` : ''}`;
+    return `<span class="tab-ocp-badge tab-ocp-${escapeHtml(proxy.status || 'idle')}" title="${escapeHtml(title)}" aria-hidden="true">${this._openCodeProxyBadgeText(proxy)}</span>`;
+  }
+
+  /** Incremental twin of _openCodeProxyBadgeHtml(), for the no-rebuild render path. */
+  _syncOpenCodeProxyBadge(tab, session) {
+    const proxy = session?.openCodeProxy;
+    const existing = tab.querySelector('.tab-ocp-badge');
+    if (!proxy?.key) {
+      existing?.remove();
+      return;
+    }
+    const title = `OCP proxy ${proxy.key}${proxy.lastError ? ` — ${proxy.lastError}` : ''}`;
+    let badge = existing;
+    if (!badge) {
+      badge = document.createElement('span');
+      badge.setAttribute('aria-hidden', 'true');
+      const statusEl = tab.querySelector('.tab-status');
+      if (statusEl) statusEl.insertAdjacentElement('afterend', badge);
+      else tab.insertBefore(badge, tab.firstChild);
+    }
+    const className = `tab-ocp-badge tab-ocp-${proxy.status || 'idle'}`;
+    if (badge.className !== className) badge.className = className;
+    const text = this._openCodeProxyBadgeText(proxy);
+    if (badge.textContent !== text) badge.textContent = text;
+    if (badge.title !== title) badge.title = title;
+  }
+
   renderSessionTabs({ immediate = false } = {}) {
     this._syncResponseFilesButton();
     // Don't re-render while user is typing in the inline rename input
@@ -7177,6 +7218,10 @@ class CodemanApp {
         if (statusEl && !statusEl.classList.contains(status)) {
           statusEl.className = `tab-status ${status}`;
         }
+
+        // OCP proxy badge. The rotation lifecycle pushes state changes without
+        // adding or removing a tab, so the full rebuild never sees them.
+        this._syncOpenCodeProxyBadge(tab, session);
 
         // The exited-agent badge (Ark0N/Codeman#446). A session going from live
         // to exited changes no tab count, so the full rebuild below never runs
@@ -7679,6 +7724,7 @@ class CodemanApp {
       // a running pane and every session shape the field never applies to
       // (direct-PTY, remote SSH, docker). See paneExitLabel().
       const paneExitBadge = paneExitLabel(session.paneExit);
+      const ocpBadge = this._openCodeProxyBadgeHtml(session);
 
       // Which harness runs here. A shell keeps its SH pill (it is not an agent);
       // every agent CLI, claude included, shows its logo through PR #532's
@@ -7700,6 +7746,7 @@ class CodemanApp {
           ${_tabIdx < 9 ? '<span class="tab-number">' + (_tabIdx + 1) + '</span>' : ''}
           ${loadState ? '<span class="tab-load-spinner" aria-hidden="true"></span>' : ''}
           <span class="tab-status ${status}" aria-hidden="true"></span>
+          ${ocpBadge}
           <span class="tab-info">
             <span class="tab-name-row">
               ${tabModeHtml}

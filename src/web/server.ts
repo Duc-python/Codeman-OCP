@@ -82,7 +82,7 @@ import { workflowRunWatcher, summarizeRun } from '../workflow-run-watcher.js';
 import { attachmentRegistry, buildFileThumbnailRoute, registerExternalAttachment } from '../attachment-registry.js';
 import { folderAllowedForUser, folderGrants } from '../folder-listing.js';
 import { isOutsideWorktreeRootRefused, loadAttachmentGuardConfig } from '../config/attachment-guard.js';
-import { getCli, enabledClis, listClis } from '../config/cli-registry/registry.js';
+import { getCli, enabledClis, listClis, supportsOcpProxy } from '../config/cli-registry/registry.js';
 import { isCliEntryInstalled, probeStockCliAvailability } from '../utils/cli-installed-probes.js';
 import { readCustomModelHosts, resolveCustomModelContextLength } from '../custom-model-hosts.js';
 import {
@@ -107,6 +107,7 @@ import { PlanOrchestrator } from '../plan-orchestrator.js';
 import { OrchestratorLoop } from '../orchestrator-loop.js';
 import { getLifecycleLog } from '../session-lifecycle-log.js';
 import { clampEnvOverridesForOwner } from '../session-env-clamp.js';
+import { prepareOpenCodeLaunch } from '../ocp-session.js';
 import {
   applyWorkspaceHooks,
   pruneAgentSessionPreambles,
@@ -4507,6 +4508,25 @@ export class WebServer extends EventEmitter {
               }
             }
 
+            // A DEAD OpenCode pane is about to be respawned. Its saved proxy may
+            // be cooling after the restart, so resolve a fresh one first. When
+            // OCP is on and cannot supply any proxy, do not respawn at all: the
+            // pane stays dead (and visible as such) rather than running direct.
+            let openCodeLaunchRefused: string | null = null;
+            if (supportsOcpProxy(session.mode) && this.mux.isPaneDead(muxSession.muxName)) {
+              const launch = await prepareOpenCodeLaunch('opencode', savedState?.openCodeConfig, {
+                remote: !!session.remote,
+                docker: !!session.docker,
+              });
+              if (!launch.ok) {
+                openCodeLaunchRefused = launch.message;
+                console.warn(`[Server] Not respawning OpenCode session ${session.id}: ${launch.message}`);
+              } else if (launch.config) {
+                if (launch.config.proxyKey) session.setOpenCodeProxyKey(launch.config.proxyKey);
+                session.setOpenCodeLauncher(launch.config.launcher ?? 'opencode');
+              }
+            }
+
             this.sessions.set(session.id, session);
             caseSessionSettled(session);
             await this.setupSessionListeners(session);
@@ -4514,21 +4534,25 @@ export class WebServer extends EventEmitter {
             // Auto-attach PTY to the surviving tmux session immediately.
             // This ensures ALL sessions resume capturing output right away,
             // not just the one the client happens to select first.
-            try {
-              await session.startInteractive();
-              getLifecycleLog().log({
-                event: 'recovered',
-                sessionId: session.id,
-                name: session.name,
-              });
-              console.log(`[Server] Restored and attached session ${session.id} from mux ${muxSession.muxName}`);
-            } catch (attachErr) {
-              console.error(`[Server] Failed to attach session ${session.id}, keeping as detached:`, attachErr);
-              getLifecycleLog().log({
-                event: 'recovered',
-                sessionId: session.id,
-                name: session.name,
-              });
+            if (openCodeLaunchRefused) {
+              console.warn(`[Server] OpenCode session ${session.id} left on its dead pane: ${openCodeLaunchRefused}`);
+            } else {
+              try {
+                await session.startInteractive();
+                getLifecycleLog().log({
+                  event: 'recovered',
+                  sessionId: session.id,
+                  name: session.name,
+                });
+                console.log(`[Server] Restored and attached session ${session.id} from mux ${muxSession.muxName}`);
+              } catch (attachErr) {
+                console.error(`[Server] Failed to attach session ${session.id}, keeping as detached:`, attachErr);
+                getLifecycleLog().log({
+                  event: 'recovered',
+                  sessionId: session.id,
+                  name: session.name,
+                });
+              }
             }
 
             this.persistSessionState(session);

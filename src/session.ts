@@ -133,7 +133,7 @@ import {
 } from './config/buffer-limits.js';
 import { DEFAULT_TMUX_HISTORY_LIMIT } from './config/terminal-history.js';
 import { EXEC_TIMEOUT_MS } from './config/exec-timeout.js';
-import { getCli } from './config/cli-registry/registry.js';
+import { getCli, supportsOcpProxy } from './config/cli-registry/registry.js';
 import { SubmitVerifier } from './session-submit-verifier.js';
 import {
   guardedComposerChrome,
@@ -155,6 +155,13 @@ import {
 } from './session-cli-builder.js';
 import { SessionAutoOps, type ContextReport } from './session-auto-ops.js';
 import { detectUsageLimitPause } from './usage-limit-patterns.js';
+import {
+  detectOpenCodeFailure,
+  ocpStatusForFailure,
+  type OpenCodeFailureDetection,
+} from './opencode-quota-patterns.js';
+import { OcpClient, OcpError, readOcpSettings, type OcpSettings } from './ocp-client.js';
+import { defaultAgentMode } from './opencode-only.js';
 import { InteractivePtyExitBreaker } from './session-pty-exit-breaker.js';
 import { isGeneratedSessionName, SubmittedPromptTracker } from './session-auto-name.js';
 import { parseTerminalAttachmentRequests } from './attachment-magic.js';
@@ -837,6 +844,18 @@ export class Session extends EventEmitter {
 
   // OpenCode configuration (only for mode === 'opencode')
   private _openCodeConfig: OpenCodeConfig | undefined;
+  // OCP quota rotation state. Runtime-only; the proxy KEY itself persists inside
+  // _openCodeConfig and is restored with the session.
+  private _openCodeQuotaRotationInFlight = false;
+  private _openCodeQuotaPending: OpenCodeFailureDetection | null = null;
+  private _openCodeQuotaAttempts = 0;
+  private _openCodeQuotaWindowStart = 0;
+  private _openCodeQuotaRetryTimer: NodeJS.Timeout | null = null;
+  private _openCodeQuotaLastKey: string | null = null;
+  private _openCodeQuotaLastAt = 0;
+  private _openCodeProxyStatus: 'idle' | 'rotating' | 'exhausted' | 'failed' = 'idle';
+  private _openCodeProxyRetryAt: number | null = null;
+  private _openCodeProxyLastError: string | null = null;
   // Codex configuration (only for mode === 'codex')
   private _codexConfig: CodexConfig | undefined;
   // Gemini configuration (only for mode === 'gemini')
@@ -1061,7 +1080,7 @@ export class Session extends EventEmitter {
     this.id = config.id || uuidv4();
     this.workingDir = config.workingDir;
     this.createdAt = config.createdAt || Date.now();
-    this.mode = config.mode || 'claude';
+    this.mode = config.mode || defaultAgentMode();
     this._name = config.name || '';
     this._nameSource =
       config.nameSource ?? (!this._name || isGeneratedSessionName(this._name) ? 'placeholder' : 'manual');
@@ -1140,9 +1159,19 @@ export class Session extends EventEmitter {
       this._allowedTools = config.allowedTools;
     }
 
-    // Apply OpenCode configuration
+    // Apply OpenCode configuration. Every OpenCode session gets a deterministic
+    // `ses_<codeman-id>` so a respawn continues the same conversation instead of
+    // OpenCode's shared "most recent session" cursor (which another tab can move).
     if (config.openCodeConfig) {
       this._openCodeConfig = config.openCodeConfig;
+    }
+    if (supportsOcpProxy(this.mode)) {
+      const existing = this._openCodeConfig?.continueSession;
+      const safeId = this.id.replace(/[^a-zA-Z0-9_-]/g, '');
+      this._openCodeConfig = {
+        ...(this._openCodeConfig ?? {}),
+        continueSession: existing || `ses_${safeId}`,
+      };
     }
 
     // Apply Codex configuration
@@ -2327,6 +2356,334 @@ export class Session extends EventEmitter {
     }
   }
 
+  /** The proxy key this OpenCode session is pinned to (`host:port`), if any. */
+  get openCodeProxyKey(): string | undefined {
+    return this._openCodeConfig?.proxyKey;
+  }
+
+  /** The deterministic OpenCode session id Codeman resumes across respawns. */
+  get openCodeSessionId(): string | undefined {
+    return this._openCodeConfig?.continueSession;
+  }
+
+  /**
+   * Point the next respawn at another proxy. Only the key is stored; `ocp`
+   * resolves the credential-bearing URL from its own 0600 proxy file.
+   */
+  setOpenCodeProxyKey(key: string | undefined): void {
+    this._openCodeConfig = { ...(this._openCodeConfig ?? {}), proxyKey: key };
+  }
+
+  /** Switch the OpenCode launcher between the OCP wrapper and the plain CLI. */
+  setOpenCodeLauncher(launcher: 'opencode' | 'ocp'): void {
+    this._openCodeConfig = { ...(this._openCodeConfig ?? {}), launcher };
+  }
+
+  /**
+   * Move this session to another proxy without waiting for a quota wall. Used by
+   * the session options button and the `POST /api/sessions/:id/rotate-proxy`
+   * route. The old proxy is NOT reported: a manual move is not evidence that it
+   * is limited, and reporting would extend its cooldown for no reason.
+   */
+  async rotateOpenCodeProxy(): Promise<{ ok: boolean; error?: string }> {
+    if (!supportsOcpProxy(this.mode)) {
+      return { ok: false, error: 'Proxy rotation is only available for OpenCode sessions' };
+    }
+    if (this._openCodeConfig?.launcher !== 'ocp') {
+      return { ok: false, error: 'This session is not running through OCP' };
+    }
+    if (this._isStopped) return { ok: false, error: 'The session is stopped' };
+    if (this._isWorking) return { ok: false, error: 'Wait for the current turn to finish first' };
+    if (this._openCodeQuotaRotationInFlight) {
+      return { ok: false, error: 'A proxy rotation is already in progress' };
+    }
+
+    const settings = await readOcpSettings();
+    if (!settings.enabled) {
+      return { ok: false, error: 'OCP is disabled in Settings' };
+    }
+
+    await this._rotateOpenCodeProxy({ kind: 'quota', matched: 'manual proxy rotation' }, settings, {
+      reportCurrent: false,
+      manual: true,
+    });
+    if (this._openCodeProxyStatus === 'idle') return { ok: true };
+    return { ok: false, error: this._openCodeProxyLastError ?? 'Proxy rotation failed' };
+  }
+
+  /** Runtime view of the OCP rotation state, for the session header/options UI. */
+  get openCodeProxyState(): {
+    key?: string;
+    status: 'idle' | 'rotating' | 'exhausted' | 'failed';
+    retryAt?: number;
+    lastError?: string;
+  } {
+    return {
+      key: this.openCodeProxyKey,
+      status: this._openCodeProxyStatus,
+      ...(this._openCodeProxyRetryAt ? { retryAt: this._openCodeProxyRetryAt } : {}),
+      ...(this._openCodeProxyLastError ? { lastError: this._openCodeProxyLastError } : {}),
+    };
+  }
+
+  /**
+   * Emit a rotation lifecycle event. Every one also carries the full current
+   * proxy state, so the web layer has a single `openCodeProxyChanged` listener
+   * and the UI can redraw from one payload.
+   */
+  private _emitOpenCodeProxyEvent(event: string, detail?: unknown): void {
+    this.emit(event, detail);
+    this.emit('openCodeProxyChanged', { ...this.openCodeProxyState, event, detail });
+  }
+
+  /**
+   * Backstop for launch paths that do not go through `POST /api/sessions`:
+   * cron, the plan orchestrator, Ralph and teams all construct a Session and
+   * call `startInteractive()` directly. On an OCP-enabled install those must
+   * still come up pinned to a proxy. A no-op once `launcher`/`proxyKey` are set,
+   * so `restartCli()` (rotation) never burns a second proxy here.
+   */
+  private async _ensureOpenCodeLaunchReady(): Promise<void> {
+    if (!supportsOcpProxy(this.mode) || this._remote || this._docker || this._adopt) return;
+    if (this._openCodeConfig?.launcher === 'ocp' && this._openCodeConfig?.proxyKey) return;
+
+    const settings = await readOcpSettings();
+    if (!settings.enabled) {
+      if (this._openCodeConfig?.launcher === 'ocp') this.setOpenCodeLauncher('opencode');
+      return;
+    }
+
+    try {
+      const picked = await new OcpClient(settings).pick();
+      if (!picked.ok || !picked.proxy) {
+        const retry =
+          picked.pool?.earliestCooldownAt && picked.pool.earliestCooldownAt > Date.now()
+            ? ` Earliest cooldown ends at ${new Date(picked.pool.earliestCooldownAt).toISOString()}.`
+            : '';
+        throw new Error(
+          `OCP is enabled but has no proxy for this OpenCode session (${picked.error ?? 'no_proxy_ready'}).${retry} Run \`ocp doctor\`, then \`ocp scan\` and \`ocp probe\` in WSL.`
+        );
+      }
+      this._openCodeConfig = {
+        ...(this._openCodeConfig ?? {}),
+        launcher: 'ocp',
+        proxyKey: picked.proxy.key,
+      };
+    } catch (error) {
+      throw new Error(
+        error instanceof OcpError
+          ? `${error.message}. Check \`ocp doctor\` in WSL and the OCP settings.`
+          : getErrorMessage(error)
+      );
+    }
+  }
+
+  /**
+   * Scan cleaned OpenCode output for a quota/transport wall and hand it to the
+   * rotation path. Called from the throttled expensive-parser window, before
+   * the external-CLI early return (which exists for Claude-only parsers).
+   */
+  private _processOpenCodeQuota(cleanData: string): void {
+    if (!supportsOcpProxy(this.mode) || this._isStopped) return;
+    const detection = detectOpenCodeFailure(cleanData);
+    if (!detection) return;
+    if (this._isWorking) {
+      this._openCodeQuotaPending = detection;
+      return;
+    }
+    void this._handleOpenCodeQuota(detection);
+  }
+
+  private async _handleOpenCodeQuota(detection: OpenCodeFailureDetection): Promise<void> {
+    if (!supportsOcpProxy(this.mode) || this._isStopped) return;
+    if (this._openCodeQuotaRotationInFlight) {
+      this._openCodeQuotaPending = detection;
+      return;
+    }
+
+    const now = Date.now();
+    const dedupKey = `${detection.kind}:${detection.matched}`;
+    if (this._openCodeQuotaLastKey === dedupKey && now - this._openCodeQuotaLastAt < 60_000) return;
+    this._openCodeQuotaLastKey = dedupKey;
+    this._openCodeQuotaLastAt = now;
+
+    this._emitOpenCodeProxyEvent('openCodeQuota', detection);
+
+    const settings = await readOcpSettings();
+    if (!settings.enabled) return;
+    if (!settings.autoRotate) {
+      this._openCodeProxyStatus = 'failed';
+      this._openCodeProxyLastError = 'OCP auto-rotate is disabled';
+      this._emitOpenCodeProxyEvent('openCodeProxyFailed', { error: this._openCodeProxyLastError });
+      return;
+    }
+    if (this._isWorking) {
+      this._openCodeQuotaPending = detection;
+      return;
+    }
+    await this._rotateOpenCodeProxy(detection, settings);
+  }
+
+  /**
+   * Mark the current proxy, pick the next one, respawn the pane on the same
+   * deterministic OpenCode session id, and nudge the conversation to continue.
+   *
+   * `reportCurrent=false` is used by the cooldown retry: the old proxy is
+   * already cooling, and reporting it again would extend its 6h window.
+   */
+  private async _rotateOpenCodeProxy(
+    detection: OpenCodeFailureDetection,
+    settings: OcpSettings,
+    options: { reportCurrent?: boolean; manual?: boolean } = {}
+  ): Promise<void> {
+    if (this._openCodeQuotaRotationInFlight || this._isStopped) return;
+
+    const now = Date.now();
+    if (!this._openCodeQuotaWindowStart || now - this._openCodeQuotaWindowStart > 15 * 60_000) {
+      this._openCodeQuotaWindowStart = now;
+      this._openCodeQuotaAttempts = 0;
+    }
+    if (this._isWorking) {
+      this._openCodeQuotaPending = detection;
+      return;
+    }
+    // A person clicking "Change proxy" is not a crash loop. Keep the automatic
+    // budget for automatic rotations; a manual move still refuses while busy.
+    if (!options.manual) {
+      if (this._openCodeQuotaAttempts >= settings.maxRotations) {
+        this._openCodeProxyStatus = 'failed';
+        this._openCodeProxyLastError = `rotation limit reached (${settings.maxRotations} in 15 min)`;
+        this._emitOpenCodeProxyEvent('openCodeProxyFailed', { error: this._openCodeProxyLastError });
+        return;
+      }
+      this._openCodeQuotaAttempts++;
+    }
+    this._openCodeQuotaRotationInFlight = true;
+    this._openCodeProxyStatus = 'rotating';
+    this._openCodeProxyRetryAt = null;
+    this._openCodeProxyLastError = null;
+    this._clearOpenCodeQuotaRetry();
+
+    const from = this.openCodeProxyKey;
+    this._emitOpenCodeProxyEvent('openCodeProxyRotating', { from, detection });
+
+    try {
+      const client = new OcpClient(settings);
+      if (from && options.reportCurrent !== false) {
+        try {
+          await client.report(from, ocpStatusForFailure(detection.kind), detection.matched);
+        } catch (err) {
+          // A failed report must not block the rotation: the pick still has to
+          // move the session off a proxy that just refused a turn.
+          console.warn(`[Session ${this.id}] OCP report failed: ${getErrorMessage(err)}`);
+        }
+      }
+
+      const picked = await client.pick(from ? [from] : []);
+      if (!picked.ok || !picked.proxy) {
+        // A pool-wide cooldown is not a failed rotation attempt: the retry is
+        // scheduled for the earliest expiry, and it must not burn the budget
+        // that exists to stop a crash-looping respawn. A manual move never
+        // consumed one in the first place.
+        if (!options.manual) {
+          this._openCodeQuotaAttempts = Math.max(0, this._openCodeQuotaAttempts - 1);
+        }
+        const retryAt = picked.pool?.earliestCooldownAt ?? now + 5 * 60_000;
+        this._openCodeProxyStatus = 'exhausted';
+        this._openCodeProxyRetryAt = retryAt;
+        this._openCodeProxyLastError = picked.error ?? 'no proxy ready';
+        this._emitOpenCodeProxyEvent('openCodeProxyExhausted', {
+          pool: picked.pool,
+          retryAt,
+          error: this._openCodeProxyLastError,
+        });
+        this._scheduleOpenCodeProxyRetry(retryAt, settings);
+        return;
+      }
+
+      const to = picked.proxy.key;
+      this.setOpenCodeProxyKey(to);
+      const restarted = await this.restartCli();
+      if (!restarted) {
+        this._openCodeProxyStatus = 'failed';
+        this._openCodeProxyLastError = 'respawn failed';
+        this._emitOpenCodeProxyEvent('openCodeProxyFailed', { error: this._openCodeProxyLastError, to });
+        return;
+      }
+
+      const ready = await this._waitForOpenCodeTuiReady(15_000);
+      if (!ready) {
+        this._openCodeProxyStatus = 'failed';
+        this._openCodeProxyLastError = 'OpenCode TUI did not become ready after respawn';
+        this._emitOpenCodeProxyEvent('openCodeProxyFailed', { error: this._openCodeProxyLastError, to });
+        return;
+      }
+
+      await this.writeViaMux('\x1b');
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      const prompt = String(settings.resumePrompt || 'continue')
+        .replace(/[\r\n]+/g, ' ')
+        .slice(0, 200);
+      const sent = await this.writeViaMux(`${prompt}\r`);
+      if (!sent) {
+        this._openCodeProxyStatus = 'failed';
+        this._openCodeProxyLastError = 'could not send the resume prompt';
+        this._emitOpenCodeProxyEvent('openCodeProxyFailed', { error: this._openCodeProxyLastError, to });
+        return;
+      }
+
+      this._openCodeProxyStatus = 'idle';
+      this._openCodeProxyRetryAt = null;
+      this._emitOpenCodeProxyEvent('openCodeProxyRotated', { from, to, detection });
+    } catch (error) {
+      this._openCodeProxyStatus = 'failed';
+      this._openCodeProxyLastError = getErrorMessage(error);
+      this._emitOpenCodeProxyEvent('openCodeProxyFailed', { error: this._openCodeProxyLastError });
+    } finally {
+      this._openCodeQuotaRotationInFlight = false;
+      const pending = this._openCodeQuotaPending;
+      this._openCodeQuotaPending = null;
+      if (pending && !this._isStopped) void this._handleOpenCodeQuota(pending);
+    }
+  }
+
+  /** Wait for the respawned TUI to paint its composer glyph AFTER the respawn. */
+  private async _waitForOpenCodeTuiReady(timeoutMs: number): Promise<boolean> {
+    const started = Date.now();
+    while (Date.now() - started < timeoutMs) {
+      if (this._isStopped) return false;
+      // `ocp tui` can exit immediately (a cooling/unreachable proxy). tmux keeps
+      // the dead pane, and its error text still counts as activity, so a dead
+      // pane must fail the wait rather than accept the OLD composer glyph.
+      if (this._muxSession && this._mux?.isPaneDead(this._muxSession.muxName)) return false;
+      if (this._terminalBuffer.value.includes('┃') && this._lastActivityAt >= started) return true;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    return false;
+  }
+
+  private _clearOpenCodeQuotaRetry(): void {
+    if (this._openCodeQuotaRetryTimer) {
+      clearTimeout(this._openCodeQuotaRetryTimer);
+      this._openCodeQuotaRetryTimer = null;
+    }
+    this._openCodeProxyRetryAt = null;
+  }
+
+  private _scheduleOpenCodeProxyRetry(retryAt: number, settings: OcpSettings): void {
+    this._clearOpenCodeQuotaRetry();
+    const delay = Math.max(30_000, Math.min(retryAt - Date.now() + 30_000, 6 * 60 * 60_000));
+    this._openCodeProxyRetryAt = retryAt;
+    this._openCodeQuotaRetryTimer = setTimeout(() => {
+      this._openCodeQuotaRetryTimer = null;
+      if (this._isStopped) return;
+      void this._rotateOpenCodeProxy({ kind: 'quota', matched: 'scheduled proxy retry' }, settings, {
+        reportCurrent: false,
+      });
+    }, delay);
+    this._openCodeQuotaRetryTimer.unref?.();
+  }
+
   /** Restore auto-resume state (and a pending schedule) after Codeman restart. */
   restoreAutoResume(enabled: boolean, resumeAt?: number): void {
     this._autoOps.restoreAutoResume(enabled, resumeAt);
@@ -2447,6 +2804,7 @@ export class Session extends EventEmitter {
       autoCompactPrompt: this._autoOps.autoCompactPrompt,
       autoResumeEnabled: this._autoOps.autoResumeEnabled,
       autoResumeAt: this._autoOps.autoResumeAt ?? undefined,
+      openCodeProxy: supportsOcpProxy(this.mode) ? this.openCodeProxyState : undefined,
       promptCache: this._promptCache ?? undefined,
       contextWindowSize: this._contextReport?.windowSize,
       statusLineExporter: this.statusLineExporter,
@@ -3250,6 +3608,11 @@ export class Session extends EventEmitter {
     }
 
     await this._refreshCliNamePin();
+    // Every launch path funnels through here (routes, cron, plan orchestrator,
+    // Ralph, teams). The two create routes already resolved a proxy and failed
+    // early with a 503; this is the backstop for the internal paths, and it is a
+    // no-op once a key is pinned so a respawn does not burn another proxy.
+    await this._ensureOpenCodeLaunchReady();
 
     // Bounds the workspace-trust scan (see _maybeAcceptTrustDialog). Stamped here
     // rather than at PTY spawn so a slow mux attach still counts as startup.
@@ -4273,6 +4636,13 @@ export class Session extends EventEmitter {
     // merely ready has nothing to resolve yet and could claim a neighbour's file.
     if (turnEnded) this._maybeCaptureOmpSessionId();
     this.emit('idle');
+    // A quota wall is often painted while the turn is still "working"; only act
+    // once the pane has actually settled, or the respawn would race the TUI.
+    if (turnEnded && this._openCodeQuotaPending) {
+      const pending = this._openCodeQuotaPending;
+      this._openCodeQuotaPending = null;
+      void this._handleOpenCodeQuota(pending);
+    }
   }
 
   /**
@@ -4376,6 +4746,10 @@ export class Session extends EventEmitter {
     if (!this._isWorking && getCli(this.mode)?.capabilities.workDetect) {
       if (this._workingLinePattern().test(getCleanData())) this._markWorking();
     }
+
+    // OCP quota/transport detection must run for OpenCode even though the
+    // Claude-only parsers below are gated on external-CLI mode.
+    if (supportsOcpProxy(this.mode)) this._processOpenCodeQuota(getCleanData());
 
     // Skip Claude-specific parsers for external CLI sessions (Ralph tracker,
     // BashToolParser, token + CLI-info parsing all depend on Claude's output format).
@@ -4797,6 +5171,13 @@ export class Session extends EventEmitter {
       this._expensiveProcessTimer = null;
     }
     this._pendingCleanData = '';
+
+    // Clear the OCP cooldown retry; a stopped session must not wake itself.
+    if (this._openCodeQuotaRetryTimer) {
+      clearTimeout(this._openCodeQuotaRetryTimer);
+      this._openCodeQuotaRetryTimer = null;
+    }
+    this._openCodeProxyRetryAt = null;
   }
 
   private _handleJsonMessage(cleanLine: string, rawLine: string): void {

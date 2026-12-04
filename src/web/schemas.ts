@@ -26,6 +26,7 @@ import { MAX_WAKE_MACS } from '../config/remote-wake-limits.js';
 import { MAX_INPUT_LENGTH } from '../config/terminal-limits.js';
 import { MAX_MESSAGE_BYTES } from './agent-inbox.js';
 import { enabledCliIds, enabledClis } from '../config/cli-registry/registry.js';
+import { isOpenCodeOnly } from '../opencode-only.js';
 import type { SessionMode } from '../types.js';
 import { isAdvisorModel } from '../types/session.js';
 
@@ -237,6 +238,16 @@ function sessionModeSchema(): z.ZodType<SessionMode> {
       // line. Without it the only bound on either was the HTTP body limit.
       .max(24)
       .superRefine((value, ctx) => {
+        // `opencodeOnly` is an install-wide restriction, enforced here so every
+        // route that takes a mode (create, quick-start, cron, teams) agrees. The
+        // shell is Codeman's own escape hatch and stays allowed.
+        if (isOpenCodeOnly() && value !== 'opencode' && value !== 'shell') {
+          ctx.addIssue({
+            code: 'custom',
+            message: `Only OpenCode sessions are allowed while opencodeOnly is on (got ${JSON.stringify(value)})`,
+          });
+          return;
+        }
         const allowed = sessionModeIds();
         if (!allowed.includes(value)) {
           ctx.addIssue({
@@ -366,6 +377,14 @@ const OpenCodeConfigSchema = z
       .regex(/^[a-zA-Z0-9_-]+$/)
       .optional(),
     forkSession: z.boolean().optional(),
+    /** `ocp` is the proxy-wrapped launcher; `opencode` is the plain CLI (rollback). */
+    launcher: z.enum(['opencode', 'ocp']).optional(),
+    /** `host:port` / `[ipv6]:port`; the URL with credentials never crosses this wire. */
+    proxyKey: z
+      .string()
+      .max(100)
+      .regex(/^(?:[a-zA-Z0-9._-]+|\[[0-9a-fA-F:]+\]):\d{1,5}$/)
+      .optional(),
     configContent: z
       .string()
       .max(10000)
@@ -1847,6 +1866,28 @@ export const SettingsUpdateSchema = z
         _version: z.number().optional(),
       })
       .optional(),
+    /**
+     * OCP (oc-quota) proxy control plane. `ocpEnabled` is the install-wide
+     * switch: when it is on, every LOCAL OpenCode launch must come from the
+     * proxy pool, and a launch that cannot get one is refused instead of
+     * silently running direct. The remaining keys tune the CLI wrapper and the
+     * quota rotation. Synced, like the other service switches.
+     */
+    ocpEnabled: z.boolean().optional(),
+    /** `ocp` executable name or absolute path. */
+    ocpBin: z.string().trim().min(1).max(300).optional(),
+    /** `OCP_CONFIG_DIR` override; omitted means ocp's own default (~/.config/ocp). */
+    ocpConfigDir: z.string().trim().max(500).optional(),
+    /** Automatically move an OpenCode session to the next proxy on a quota wall. */
+    ocpAutoRotate: z.boolean().optional(),
+    /** Rotation attempts allowed per 15-minute window, per session. */
+    ocpMaxRotations: z.number().int().min(1).max(20).optional(),
+    /** Prompt sent after a rotation respawn; defaults to `continue`. */
+    ocpResumePrompt: z.string().trim().min(1).max(200).optional(),
+    /** Timeout for one `ocp pick` call, in milliseconds. */
+    ocpPickTimeoutMs: z.number().int().min(1_000).max(60_000).optional(),
+    /** Restrict agent launches to OpenCode; shell remains available for internal use. */
+    opencodeOnly: z.boolean().optional(),
     // Voice settings (cross-device sync)
     voiceSettings: z
       .object({

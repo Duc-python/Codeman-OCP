@@ -1,0 +1,5 @@
+---
+'aicodeman': minor
+---
+
+**OpenCode can run through OCP's proxy pool, with automatic quota rotation.** With the new OCP settings on (Settings → OpenCode via OCP), every local OpenCode session launches as `ocp tui`, pinned to one proxy key from the pool; the proxy URL and its credentials stay inside `ocp` and never reach Codeman, the browser or `state.json`. When a turn hits OpenCode's free-usage wall or a dead proxy, Codeman reports the proxy to OCP, picks the next one, respawns the same `ses_<id>` conversation and sends a configurable resume prompt (default `continue`). A pool-wide cooldown shows a retry time and retries at the earliest expiry instead of looping; a missing binary or an empty pool refuses the launch with a 503 and a `ocp doctor` hint rather than silently running OpenCode direct. The settings page also offers an OpenCode-only mode that hides other run modes and makes the API refuse them. New API: `GET /api/ocp/status` and `POST /api/sessions/:id/rotate-proxy`. Requires OCP 1.1.0 or newer (`npm i -g oc-quota`).

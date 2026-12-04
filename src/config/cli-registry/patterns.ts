@@ -25,6 +25,7 @@ export type TokenPattern =
   | 'model-pi'
   | 'id'
   | 'id-dotted'
+  | 'proxy-key'
   | 'uuid'
   | 'slug'
   | 'path-segment'
@@ -58,6 +59,9 @@ const PATTERNS: Record<TokenPattern, RegExp> = {
   id: /^[a-zA-Z0-9_-]+$/,
   // gemini --resume, antigravity --conversation, pi --session
   'id-dotted': /^[a-zA-Z0-9._-]+$/,
+  // ocp --proxy: host:port or [ipv6]:port. The URL (with credentials) never
+  // reaches the argv; ocp resolves the key against its 0600 proxy file.
+  'proxy-key': /^(?:[a-zA-Z0-9._-]+|\[[0-9a-fA-F:]+\]):\d{1,5}$/,
   // claude --resume / --session-id
   uuid: /^[a-f0-9-]+$/,
   // pi --provider

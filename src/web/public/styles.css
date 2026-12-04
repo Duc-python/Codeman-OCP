@@ -2117,6 +2117,7 @@ html[data-tab-orientation='vertical'].tab-rail-compact
     .tab-mode,
     .tab-harness,
     .tab-exited-badge,
+    .tab-ocp-badge,
     .tab-detached-badge,
     .tab-badge,
     .tab-subagent-badge,
@@ -3123,6 +3124,34 @@ html:not(.tabs-show-new) .session-tab .tab-new {
   margin-left: 4px;
   border-radius: 3px;
   white-space: nowrap;
+  background: rgba(248, 113, 113, 0.16);
+  color: var(--danger);
+}
+
+/* OCP proxy badge: which pool member this OpenCode session is pinned to. The
+   key itself lives in the tooltip; the badge only has to say "through OCP" and
+   turn amber/red when rotation is in flight or the pool refused one. */
+.session-tab .tab-ocp-badge {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  font-size: 0.55rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 1px 4px;
+  margin-left: 4px;
+  border-radius: 3px;
+  white-space: nowrap;
+  background: rgba(96, 165, 250, 0.16);
+  color: var(--accent-hover);
+}
+.session-tab .tab-ocp-badge.tab-ocp-rotating {
+  background: rgba(251, 191, 36, 0.18);
+  color: var(--warning, #fbbf24);
+}
+.session-tab .tab-ocp-badge.tab-ocp-exhausted,
+.session-tab .tab-ocp-badge.tab-ocp-failed {
   background: rgba(248, 113, 113, 0.16);
   color: var(--danger);
 }

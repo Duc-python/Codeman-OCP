@@ -138,7 +138,9 @@ import { buildAgentCaseMarker, writeAgentCaseMarker } from '../../agent-case-mar
 import { agentInbox } from '../agent-inbox.js';
 import { canUsernameRunPrivilegedCommands, resolveClaudeModeForUsername } from '../../user-store.js';
 import { clampEnvOverridesForOwner } from '../../session-env-clamp.js';
-import { enabledClis, getCli } from '../../config/cli-registry/registry.js';
+import { prepareOpenCodeLaunch } from '../../ocp-session.js';
+import { defaultAgentMode, isOpenCodeOnly } from '../../opencode-only.js';
+import { enabledClis, getCli, supportsOcpProxy } from '../../config/cli-registry/registry.js';
 import type { AgentSkillDir, CliEntry, NewlineSequence } from '../../config/cli-registry/types.js';
 import { resolveCliLaunchError } from '../../utils/cli-launcher.js';
 import { applyLaunchDefaults } from '../launch-defaults.js';
@@ -1227,10 +1229,14 @@ export function registerSessionRoutes(
     if (capMsg) return createErrorResponse(ApiErrorCode.OPERATION_FAILED, capMsg);
 
     const body = parseBody(CreateSessionSchema, req.body);
+    // The effective mode, resolved once. On an OpenCode-only install an omitted
+    // `mode` must become `opencode`; the schema cannot supply a default because
+    // it would have to reject the value it just chose.
+    const requestedMode = body.mode ?? defaultAgentMode();
     // The top-level `model` is Claude's per-session `--model`. Every other CLI takes its model
     // in its own config object (`codexConfig.model` and so on), so a `model` here would be
     // dropped without a word; refuse it before anything is written for the session.
-    if (body.model && !cliTakesSessionModel(body.mode ?? 'claude')) {
+    if (body.model && !cliTakesSessionModel(requestedMode)) {
       return createErrorResponse(
         ApiErrorCode.INVALID_INPUT,
         'model applies to claude sessions only; other CLIs take their model in their own config object, such as codexConfig.model'
@@ -1289,10 +1295,7 @@ export function registerSessionRoutes(
     // Multi-user: shell mode is arbitrary command execution as the host account,
     // gated behind the same grant as bypass (section 6.3). Resolve the owner's grant
     // from the store so a GRANTED regular user is not wrongly denied (AuthUser role alone can't tell).
-    if (
-      getCli(body.mode ?? 'claude')?.capabilities.privilegedCommandGate &&
-      !(await canUsernameRunPrivilegedCommands(owner))
-    ) {
+    if (getCli(requestedMode)?.capabilities.privilegedCommandGate && !(await canUsernameRunPrivilegedCommands(owner))) {
       return createErrorResponse(ApiErrorCode.FORBIDDEN, 'Shell sessions require the can-bypass-permissions grant');
     }
 
@@ -1336,7 +1339,7 @@ export function registerSessionRoutes(
     // (claude and shell are the two non-external modes) and, unlike the chain, cannot fall
     // behind the next CLI added.
     const canStripDisk =
-      !isExternalCliMode(body.mode ?? 'claude') &&
+      !isExternalCliMode(requestedMode) &&
       body.envOverrides &&
       Object.keys(body.envOverrides).length > 0 &&
       (workingDir.startsWith(CASES_DIR + '/') || workingDir.startsWith(managedCasesBase + '/'));
@@ -1369,7 +1372,7 @@ export function registerSessionRoutes(
     // as a junk local dir), and only when the caller named a workingDir: the
     // process-cwd fallback is $HOME under installer-created services, and hooks
     // materializing in ~/.claude/settings.local.json was never asked for.
-    if (!remote && body.workingDir && (body.mode ?? 'claude') === 'claude') {
+    if (!remote && body.workingDir && requestedMode === 'claude') {
       await applyWorkspaceHooks(workingDir, await ctx.getWorkspaceHooksEnabled());
     }
 
@@ -1383,7 +1386,6 @@ export function registerSessionRoutes(
     // Scoped to EXTERNAL CLIs, matching what this route has always pre-flighted: claude and
     // shell deliberately fall through to tmux-manager's own not-found throw instead, and
     // pulling them forward here would change which error a missing claude produces.
-    const requestedMode = body.mode ?? 'claude';
     if (getCli(requestedMode)?.capabilities.external) {
       const cliLaunchError = await resolveCliLaunchError(
         requestedMode,
@@ -1398,7 +1400,7 @@ export function registerSessionRoutes(
     // CLI that cannot start leaves nothing in the workspace. Same remote and
     // named-workingDir conditions as the hooks above.
     if (!remote && body.workingDir) {
-      await installApprovalHook(body.mode ?? 'claude', workingDir);
+      await installApprovalHook(requestedMode, workingDir);
     }
 
     // Agent skill (docs/agent-control-plan.md §2): ADD-ONLY on create, same shared-
@@ -1408,7 +1410,7 @@ export function registerSessionRoutes(
     // that CLI scans (`capabilities.agentSkillDir`); the same remote and named-workingDir
     // conditions as the hooks above, and only once the launch pre-flight passed, so a
     // CLI that cannot start leaves nothing in the workspace.
-    const createSkillDir = agentSkillDir(getCli(body.mode ?? 'claude')?.capabilities);
+    const createSkillDir = agentSkillDir(getCli(requestedMode)?.capabilities);
     if (!remote && body.workingDir && createSkillDir && (await ctx.getAgentSkillEnabled())) {
       await injectAgentSkill(workingDir, createSkillDir);
     }
@@ -1445,12 +1447,24 @@ export function registerSessionRoutes(
 
     const globalNice = await ctx.getGlobalNiceConfig();
     const modelConfig = await ctx.getModelConfig();
-    const mode = body.mode || 'claude';
+    const mode = requestedMode;
     // Synced App Settings launch defaults (capabilities.launchDefaults, codex's model,
     // effort and network access today) fill the CLI's own config object where the caller
     // left it unset.
     // Local launches only: a remote attach runs whatever the remote pane already runs.
     const launchBody = remote ? body : await applyLaunchDefaults(mode, body);
+    // Local OpenCode sessions on an OCP-enabled install are pinned to one proxy
+    // key before the Session exists. Refuse the launch when the pool cannot
+    // supply one; falling back to a direct OpenCode run would silently ignore
+    // the operator's whole proxy setup.
+    const openCodeLaunch = await prepareOpenCodeLaunch(
+      mode,
+      mode === 'opencode' ? launchBody.openCodeConfig : undefined,
+      { remote: !!remote }
+    );
+    if (!openCodeLaunch.ok) {
+      return createErrorResponse(ApiErrorCode.OCP_NOT_READY, openCodeLaunch.message);
+    }
     // Where a model override comes from is a capability, and the three answers are
     // genuinely different mechanisms:
     //   'flag'                 — the CLI takes --model, so read the value the caller sent
@@ -1504,7 +1518,7 @@ export function registerSessionRoutes(
       model,
       claudeMode: effectiveClaudeMode,
       allowedTools: claudeModeConfig.allowedTools,
-      openCodeConfig: mode === 'opencode' ? launchBody.openCodeConfig : undefined,
+      openCodeConfig: mode === 'opencode' ? openCodeLaunch.config : undefined,
       codexConfig: mode === 'codex' ? gatedCodexConfig : undefined,
       geminiConfig: mode === 'gemini' ? gatedGeminiConfig : undefined,
       antigravityConfig: mode === 'antigravity' ? gatedAntigravityConfig : undefined,
@@ -4048,6 +4062,35 @@ export function registerSessionRoutes(
     };
   });
 
+  // ========== OCP proxy rotation ==========
+
+  /**
+   * Move one OpenCode session to the next proxy in the OCP pool. The session
+   * keeps its deterministic `ses_<id>`, so the respawn resumes the same
+   * conversation; no prompt is sent (the manual path leaves the composer to the
+   * user). A pool-wide outage answers 503 with the retry time.
+   */
+  app.post('/api/sessions/:id/rotate-proxy', async (req) => {
+    const { id } = req.params as { id: string };
+    const session = findSessionOrFail(ctx, id, req);
+    if (session.isAdopted) {
+      return createErrorResponse(
+        ApiErrorCode.INVALID_INPUT,
+        'Proxy rotation is not available for adopted sessions: Codeman did not start this agent'
+      );
+    }
+
+    const result = await session.rotateOpenCodeProxy();
+    if (!result.ok) {
+      const code =
+        session.openCodeProxyState.status === 'exhausted' ? ApiErrorCode.OCP_NOT_READY : ApiErrorCode.OPERATION_FAILED;
+      return createErrorResponse(code, result.error ?? 'Proxy rotation failed');
+    }
+
+    persistAndBroadcastSession(ctx, session);
+    return { success: true, data: { openCodeProxy: session.openCodeProxyState } };
+  });
+
   // ========== Pin (float to top of the session manager list, COD-139) ==========
 
   app.post('/api/sessions/:id/pin', async (req) => {
@@ -4152,6 +4195,14 @@ export function registerSessionRoutes(
 
   app.post('/api/run', async (req) => {
     const runOwner = ownerFor(req);
+    // One-shot runs always launch Claude. An OpenCode-only install has no
+    // Claude to launch, so refuse before a session is built.
+    if (isOpenCodeOnly()) {
+      return createErrorResponse(
+        ApiErrorCode.INVALID_INPUT,
+        'opencodeOnly is on: one-shot Claude runs are disabled. Start an OpenCode session instead.'
+      );
+    }
     const capMsg = sessionCapacityMessage(ctx.sessions, runOwner);
     if (capMsg) return createErrorResponse(ApiErrorCode.SESSION_BUSY, capMsg);
 
@@ -4230,7 +4281,7 @@ export function registerSessionRoutes(
     const {
       caseName = 'testcase',
       sessionName,
-      mode = 'claude',
+      mode = defaultAgentMode(),
       modelOverride,
       openCodeConfig,
       codexConfig,
@@ -4704,6 +4755,17 @@ export function registerSessionRoutes(
     };
     const qsLaunchConfigs =
       remote || docker ? qsRequestConfigs : await applyLaunchDefaults(mode, qsRequestConfigs, !!customModel);
+    // Same OCP gate as POST /api/sessions. Quick-start is a first-class launch
+    // path for OpenCode, so a missing pool must refuse here too rather than
+    // producing a direct session the user did not ask for.
+    const qsOpenCodeLaunch = await prepareOpenCodeLaunch(
+      mode,
+      supportsOcpProxy(mode) ? qsLaunchConfigs.openCodeConfig : undefined,
+      { remote: !!remote, docker: !!docker }
+    );
+    if (!qsOpenCodeLaunch.ok) {
+      return createErrorResponse(ApiErrorCode.OCP_NOT_READY, qsOpenCodeLaunch.message);
+    }
     // ⚠️ The model is read from a bag WITHOUT ompConfig, as it always was here: quick-start
     // has never taken omp's session model from ompConfig (the create path does). Kept as
     // found rather than changed in passing.
@@ -4911,7 +4973,7 @@ export function registerSessionRoutes(
       claudeMode: qsEffectiveClaudeMode,
       allowedTools: qsClaudeModeConfig.allowedTools,
       owner,
-      openCodeConfig: mode === 'opencode' ? qsLaunchConfigs.openCodeConfig : undefined,
+      openCodeConfig: supportsOcpProxy(mode) ? qsOpenCodeLaunch.config : undefined,
       codexConfig: mode === 'codex' ? qsGatedCodexConfig : undefined,
       geminiConfig: mode === 'gemini' ? qsGatedGeminiConfig : undefined,
       antigravityConfig: mode === 'antigravity' ? qsGatedAntigravityConfig : undefined,

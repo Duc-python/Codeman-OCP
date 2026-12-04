@@ -28,6 +28,10 @@
  * `null` for a CLI that sends none (pi: no bypass flag exists, so there is
  * nothing to send, and that must stay true).
  */
+/** CLI ids the opencodeOnly gate names; shared constants keep them out of branch sites. */
+const OPENCODE_MODE = 'opencode';
+const SHELL_MODE = 'shell';
+
 const RUN_MODE_LAUNCH = {
   opencode: {
     label: 'OpenCode',
@@ -749,6 +753,7 @@ Object.assign(CodemanApp.prototype, {
   // Object.assign (it copies values, not accessor descriptors).
 
   setRunMode(mode) {
+    if (this._openCodeOnlyEnabled() && mode !== OPENCODE_MODE && mode !== SHELL_MODE) mode = OPENCODE_MODE;
     this._runMode = mode;
     try { localStorage.setItem('codeman_runMode', mode); } catch {}
     this._applyRunMode();
@@ -805,6 +810,15 @@ Object.assign(CodemanApp.prototype, {
    * Antigravity and Pi are in this list even though #201 predates them — they are
    * run modes like the rest, and neither `agy` nor `pi` is likely to be installed.
    */
+  /** The synced `opencodeOnly` switch: the server also refuses other modes. */
+  _openCodeOnlyEnabled() {
+    try {
+      return this.loadAppSettingsFromStorage()?.opencodeOnly === true;
+    } catch {
+      return false;
+    }
+  },
+
   _refreshRunModeAvailability(menu) {
     // Same source every run* path reads the selected case from.
     const caseName = document.getElementById('quickStartCase')?.value;
@@ -814,10 +828,12 @@ Object.assign(CodemanApp.prototype, {
     // An unreachable (adopted) container hides every agent mode and explains why,
     // instead of silently offering modes that cannot start; see _runModeAvailableForCase.
     const probeError = isDocker ? this._dockerCaseProbeError?.[caseName] : null;
+    const openCodeOnly = this._openCodeOnlyEnabled();
     for (const option of menu.querySelectorAll('.run-mode-option[data-mode]')) {
       const mode = option.dataset.mode;
       if (!mode || mode === 'shell') continue;
-      option.style.display = this._runModeAvailableForCase(mode, caseName) ? 'flex' : 'none';
+      const allowed = !openCodeOnly || mode === OPENCODE_MODE;
+      option.style.display = allowed && this._runModeAvailableForCase(mode, caseName) ? 'flex' : 'none';
     }
     this._renderRunModeNotice(menu, probeError);
     // DeepSeek is the one mode whose availability has two halves: `dsh` can be
@@ -850,6 +866,7 @@ Object.assign(CodemanApp.prototype, {
    * the stored availableModes decide, else nothing is gated.
    */
   _runModeAvailableForCase(mode, caseName) {
+    if (this._openCodeOnlyEnabled() && mode !== OPENCODE_MODE && mode !== SHELL_MODE) return false;
     const activeCase = caseName ? (this.cases || []).find((c) => c.name === caseName) : null;
     if (activeCase?.location === 'docker') {
       // A DOCKER case runs its agents INSIDE the container, so host CLI
@@ -881,9 +898,11 @@ Object.assign(CodemanApp.prototype, {
     if (!container) return;
     const catalog = registryCliCatalog();
     if (catalog.length === 0) return; // cached pages from before the catalog keep their static fallback.
+    const openCodeOnly = this._openCodeOnlyEnabled();
     container.replaceChildren();
     for (const cli of catalog) {
       if (cli.kind !== 'agent' || !cli.enabled) continue;
+      if (openCodeOnly && cli.id !== OPENCODE_MODE) continue;
       const option = document.createElement('button');
       option.type = 'button';
       option.className = 'run-mode-option';
@@ -2744,14 +2763,17 @@ Object.assign(CodemanApp.prototype, {
     if (!session) return;
 
     this.editingSessionId = sessionId;
+    this.updateOpenCodeProxyStatus(sessionId);
 
     // Per-tab pop-out override state (see _tabDetachOverrides above).
     const detachToggle = document.getElementById('sessionOptShowTabDetach');
     if (detachToggle) detachToggle.checked = this.hasTabDetachOverride(sessionId);
 
-    // Reset to an appropriate tab — Summary for external CLIs (Respawn/Ralph are Claude-only)
+    // Reset to an appropriate tab — Summary for external CLIs (Respawn/Ralph are
+    // Claude-only), Session for OpenCode so its OCP proxy row is the first thing
+    // the user sees.
     const isAltMode = isExternalCliSession(session.mode);
-    this.switchOptionsTab(isAltMode ? 'summary' : 'respawn');
+    this.switchOptionsTab(session.mode === OPENCODE_MODE ? 'context' : isAltMode ? 'summary' : 'respawn');
 
     // Update respawn status display and buttons
     const respawnStatus = document.getElementById('sessionRespawnStatus');
@@ -3131,6 +3153,133 @@ Object.assign(CodemanApp.prototype, {
     const inert = window.CodemanPromptCache.keepWarmUnavailable(session?.statusLineExporter);
     box.closest('.set-row')?.classList.toggle('set-row-disabled', inert);
     box.disabled = inert && !box.checked;
+  },
+
+  /**
+   * OCP proxy lifecycle for an OpenCode session. The session payload carries
+   * `openCodeProxy`; this handler keeps the in-memory copy fresh, redraws the
+   * tab badge, and surfaces the two states a user must act on (pool exhausted,
+   * rotation failed) as a toast. Rotation itself is server-side.
+   */
+  /** Fill the Session Options → OCP proxy rows for the open session. */
+  updateOpenCodeProxyStatus(sessionId) {
+    const group = document.getElementById('sessionOcpGroup');
+    if (!group) return;
+    const session = this.sessions.get(sessionId);
+    const isOpenCode = session?.mode === OPENCODE_MODE;
+    group.style.display = isOpenCode ? '' : 'none';
+    if (!isOpenCode) return;
+
+    const auto = document.getElementById('modalOcpAutoRotate');
+    if (auto) auto.checked = this.loadAppSettingsFromStorage()?.ocpAutoRotate !== false;
+    this._refreshOcpPoolStatus();
+
+    const el = document.getElementById('modalOcpProxyStatus');
+    if (!el) return;
+    const proxy = session?.openCodeProxy;
+    if (!proxy?.key) {
+      el.textContent = 'Not assigned. Start the session with OCP enabled.';
+      return;
+    }
+    const state =
+      proxy.status === 'rotating'
+        ? 'rotating…'
+        : proxy.status === 'exhausted'
+          ? 'pool exhausted'
+          : proxy.status === 'failed'
+            ? 'failed'
+            : 'ready';
+    const retry = proxy.retryAt ? ` Retry after ${new Date(proxy.retryAt).toLocaleTimeString()}.` : '';
+    el.textContent = `${proxy.key} — ${state}.${proxy.lastError ? ` ${proxy.lastError}` : ''}${retry}`;
+  },
+
+  /** Pool counters for the Session Options row; best-effort, never blocks the dialog. */
+  async _refreshOcpPoolStatus() {
+    const el = document.getElementById('modalOcpPoolStatus');
+    if (!el) return;
+    const now = Date.now();
+    if (this._ocpPoolFetchedAt && now - this._ocpPoolFetchedAt < 10_000) return;
+    this._ocpPoolFetchedAt = now;
+    el.textContent = 'Loading…';
+    try {
+      const status = await this._apiJson('/api/ocp/status');
+      if (!status?.enabled) {
+        el.textContent = status?.message || 'OCP is disabled in Settings.';
+        return;
+      }
+      if (!status.ok) {
+        el.textContent = status.message || status.error || 'ocp status failed.';
+        return;
+      }
+      const pool = status.pool || {};
+      el.textContent = `${pool.total ?? 0} proxies: ${pool.ready ?? 0} ready, ${pool.limited ?? 0} limited, ${pool.dead ?? 0} dead/other cooling.`;
+    } catch (err) {
+      el.textContent = 'Pool status failed: ' + err.message;
+    }
+  },
+
+  /** Session Options toggle: the app-wide `ocpAutoRotate` switch. */
+  async saveOcpAutoRotate(enabled) {
+    try {
+      await this._apiPut('/api/settings', { ocpAutoRotate: enabled });
+      const settings = this.loadAppSettingsFromStorage() || {};
+      settings.ocpAutoRotate = enabled;
+      this.saveAppSettingsToStorage(settings);
+      this.showToast(`OCP auto-rotate ${enabled ? 'enabled' : 'disabled'}`, 'success');
+    } catch (err) {
+      this.showToast('Failed to save OCP auto-rotate: ' + err.message, 'error');
+      const box = document.getElementById('modalOcpAutoRotate');
+      if (box) box.checked = !enabled;
+    }
+  },
+
+  /** Session Options button: move this OpenCode session to another proxy. */
+  async rotateSessionProxy() {
+    const sessionId = this.editingSessionId;
+    if (!sessionId) return;
+    const btn = document.getElementById('modalOcpRotateBtn');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Rotating…';
+    }
+    try {
+      const data = await this._apiPost(`/api/sessions/${sessionId}/rotate-proxy`, {});
+      const session = this.sessions.get(sessionId);
+      if (session && data?.openCodeProxy) session.openCodeProxy = data.openCodeProxy;
+      this.updateOpenCodeProxyStatus(sessionId);
+      this.renderSessionTabs();
+      this.showToast('OpenCode proxy changed', 'success');
+    } catch (err) {
+      this.showToast('Proxy change failed: ' + err.message, 'error');
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Change proxy';
+      }
+    }
+  },
+
+  _onSessionOpenCodeProxy(data) {
+    const { sessionId, event, detail, ...proxy } = data;
+    const session = this.sessions.get(sessionId);
+    if (session) session.openCodeProxy = proxy;
+    if (this.editingSessionId === sessionId) this.updateOpenCodeProxyStatus(sessionId);
+    this.renderSessionTabs();
+
+    if (event === 'openCodeQuota') {
+      this.showToast('OpenCode hit a quota wall; switching proxy…', 'warning');
+    } else if (event === 'openCodeProxyRotated') {
+      const to = detail?.to ? ` to ${detail.to}` : '';
+      this.showToast(`OpenCode proxy rotated${to}`, 'success');
+    } else if (event === 'openCodeProxyExhausted') {
+      const retryAt = proxy.retryAt ? new Date(proxy.retryAt).toLocaleTimeString() : null;
+      this.showToast(
+        `No OCP proxy is ready${retryAt ? `; retrying after ${retryAt}` : ''}. ${proxy.lastError || ''}`.trim(),
+        'error'
+      );
+    } else if (event === 'openCodeProxyFailed') {
+      this.showToast(`OCP proxy rotation failed: ${proxy.lastError || 'unknown error'}`, 'error');
+    }
   },
 
   _onSessionKeepWarm(data) {
@@ -5941,8 +6090,11 @@ Object.assign(CodemanApp.prototype, {
     if (!select) return;
     // Every launchable registry entry (agents and the shell), as data: no id is branched on here.
     const modes = [];
+    const openCodeOnly = this._openCodeOnlyEnabled();
     for (const cli of registryCliCatalog()) {
-      if (cli.enabled && cli.available !== false) modes.push({ id: cli.id, label: cli.label });
+      if (!cli.enabled || cli.available === false) continue;
+      if (openCodeOnly && cli.kind === 'agent' && cli.id !== OPENCODE_MODE) continue;
+      modes.push({ id: cli.id, label: cli.label });
     }
     if (modes.length === 0) {
       // A cached page from before the registry catalogue: the built-in modes.
@@ -6239,6 +6391,7 @@ Object.defineProperty(CodemanApp.prototype, 'runMode', {
     return this._runMode || 'claude';
   },
   set(mode) {
+    if (this._openCodeOnlyEnabled?.() && mode !== OPENCODE_MODE && mode !== SHELL_MODE) mode = OPENCODE_MODE;
     const entry = registryCliById(mode);
     if ((entry && entry.enabled) || (!entry && BUILT_IN_RUN_MODES.has(mode))) {
       this._runMode = mode;

@@ -55,6 +55,8 @@ import { SseEvent } from '../sse-events.js';
 import { getInstallInfo, checkForUpdate, startUpdate, getUpdateStatusForApi } from '../self-update.js';
 
 import { getRepositoryStatus } from '../repo-status.js';
+import { OcpClient, OcpError, readOcpSettings } from '../../ocp-client.js';
+import { setOpenCodeOnly } from '../../opencode-only.js';
 import type {
   SessionPort,
   EventPort,
@@ -1102,6 +1104,54 @@ export function registerSystemRoutes(
     return { ...getSystemStats(), ...sensors };
   });
 
+  // ========== OCP (oc-quota) ==========
+
+  /**
+   * Pool counters and per-key cooldowns for the Settings/session badges.
+   *
+   * Read-only and credential-free: `ocp status` prints proxy KEYS, never the
+   * proxy URLs. A missing binary or an unreachable pool is a normal answer
+   * (`ok:false` with a hint), not a 500: the UI uses it to explain why an
+   * OpenCode launch would be refused.
+   */
+  app.get('/api/ocp/status', async () => {
+    const settings = await readOcpSettings();
+    if (!settings.enabled) {
+      return { enabled: false, ok: false, message: 'OCP is disabled in Settings' };
+    }
+
+    try {
+      const client = new OcpClient(settings);
+      const status = await client.status();
+      return {
+        enabled: true,
+        ...status,
+        bin: settings.bin,
+        configDir: settings.configDir ?? null,
+        autoRotate: settings.autoRotate,
+        maxRotations: settings.maxRotations,
+        resumePrompt: settings.resumePrompt,
+        pickTimeoutMs: settings.pickTimeoutMs,
+      };
+    } catch (error) {
+      const code = error instanceof OcpError ? error.code : 'OCP_COMMAND_FAILED';
+      const detail =
+        error instanceof OcpError && error.detail ? `${error.message}: ${error.detail}` : getErrorMessage(error);
+      return {
+        enabled: true,
+        ok: false,
+        code,
+        error: detail,
+        message:
+          code === 'OCP_NOT_FOUND'
+            ? `ocp not found (${settings.bin}). Install it in WSL with: npm i -g oc-quota`
+            : 'ocp status failed. Run `ocp doctor` in WSL.',
+        bin: settings.bin,
+        configDir: settings.configDir ?? null,
+      };
+    }
+  });
+
   // ========== Settings ==========
 
   app.get('/api/settings', async (req) => {
@@ -1181,6 +1231,11 @@ export function registerSystemRoutes(
           : {}),
       }));
       const merged = after ?? { ...existing, ...plainSettings };
+
+      // Synchronous schema validation cannot await settings.json, so the
+      // `opencodeOnly` gate caches this value. Update it from the merged file
+      // (not the request body) so a partial PUT does not flip it accidentally.
+      setOpenCodeOnly(merged.opencodeOnly === true);
 
       // tmux 3.7+ resizes tracked panes; older versions apply this to new panes.
       // Already-evicted history cannot be recovered on either version.
