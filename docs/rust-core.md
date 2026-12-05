@@ -16,12 +16,12 @@ the fallback. Benchmarks and the parity design are in
 `src/utils/rust-core.ts` resolves the binary first, then decides whether the
 sidecar is enabled:
 
-| `CODEMAN_RUST_CORE` | Result                                                                  |
-| ------------------- | ----------------------------------------------------------------------- |
-| `0` or `false`      | **OFF** — explicit opt-out, no filesystem probe.                        |
-| `1` or `true`       | **ON** — explicit opt-in. A missing binary still falls back per job.    |
-| unset or empty      | **AUTO** — ON only when the resolved binary exists and is executable.   |
-| any other value     | **OFF** — a typo or inherited value cannot silently enable the sidecar. |
+| `CODEMAN_RUST_CORE` | Result                                                                                                       |
+| ------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `0` or `false`      | **OFF** — explicit opt-out, no filesystem probe.                                                             |
+| `1` or `true`       | **ON** — explicit opt-in. Missing or incompatible binaries still fall back per job.                          |
+| unset or empty      | **AUTO** — ON only when the resolved binary exists, is executable and its header matches this platform/arch. |
+| any other value     | **OFF** — a typo or inherited value cannot silently enable the sidecar.                                      |
 
 The check is case-insensitive, so `TRUE` and `False` work. On POSIX the auto
 path requires the executable bit (or an equivalent ACL through `access()`); on
@@ -31,6 +31,47 @@ Auto-activation is what makes `scripts/build-rust.mjs` useful without an
 environment change: after `npm run build` (or a manual script run) stages
 `dist/rust/codeman-core`, the next server process uses both features. Set
 `CODEMAN_RUST_CORE=0` to force the JavaScript path even with a binary present.
+
+## Platform compatibility
+
+The npm release is built on ubuntu-x64, so the tarball can only carry that
+runner's sidecar. Auto-activation reads the first bytes of the resolved binary
+and requires the ELF, Mach-O (thin or universal) or PE header to name the
+running `process.platform`/`process.arch`:
+
+| Platform      | Architecture | Release asset              | Auto-activation |
+| ------------- | ------------ | -------------------------- | --------------- |
+| Linux         | x64          | `codeman-core-linux-x64`   | yes             |
+| Linux         | arm64        | `codeman-core-linux-arm64` | yes             |
+| macOS         | arm64        | `codeman-core-macos-arm64` | yes             |
+| Windows       | x64          | `codeman-core-win-x64`     | yes             |
+| macOS         | x64          | — (build locally)          | yes, once built |
+| Windows       | arm64        | — (build locally)          | yes, once built |
+| anything else | —            | —                          | JS fallback     |
+
+A mismatched, truncated, empty or unrecognised header disables the auto path
+with no spawn attempt, so a Linux ELF in a tarball installed on macOS/Windows
+does not make every job pay a failed `spawn`. `CODEMAN_RUST_CORE=1` deliberately
+bypasses the header check and keeps the old per-job spawn-failure fallback. That
+also applies to wrapper scripts: a shell script in front of the sidecar has no
+recognised header, so auto mode stays off; set `CODEMAN_RUST_CORE=1` for it.
+
+Fetch the matching published asset with:
+
+```bash
+node scripts/fetch-rust-core.mjs
+node scripts/fetch-rust-core.mjs --tag codeman@1.52.1
+node scripts/fetch-rust-core.mjs --url ./codeman-core-linux-arm64 \
+  --fingerprint-url ./codeman-core-linux-arm64.fingerprint.json
+```
+
+The default tag is `codeman@<package.json version>` in `Duc-python/Codeman-OCP`.
+The script downloads the asset and its `.fingerprint.json`, verifies the
+fingerprint's `sourceHash`/`binarySha256` contract and the SHA-256 of the bytes,
+then writes `dist/rust/codeman-core` (`.exe` on Windows) through temp files and
+renames with mode 0755. Nothing is written when verification fails. There is no
+postinstall hook: `npm install` never downloads or runs a sidecar; run this
+manually or from an installer.
 
 ## Binary resolution
 
@@ -74,17 +115,24 @@ checkout or a copied artifact cannot pass as current from timestamps alone.
 `dist/` is gitignored; nothing is committed by the build.
 
 Platform naming: the staged file is `codeman-core` on POSIX and
-`codeman-core.exe` on Windows. CI artifacts are named by platform
-(`codeman-core-linux-x64`, `codeman-core-linux-arm64`,
-`codeman-core-macos-x64`, `codeman-core-macos-arm64`).
+`codeman-core.exe` on Windows. Release assets and workflow artifacts are named
+`codeman-core-<os>-<arch>`, where `<os>` is `linux`, `macos` or `win`.
 
-## CI artifacts
+## CI artifacts and releases
 
 `.github/workflows/rust-prebuilt.yml` builds the sidecar on native runners for
 linux-x64, linux-arm64, macos-x64 and macos-arm64, runs `--check`, and uploads
 `dist/rust/*` as a workflow artifact (7-day retention). It publishes nothing and
 uses no release secrets. To use one, extract the matching artifact into
 `dist/rust/` on the target machine; auto-activation then picks it up.
+
+`.github/workflows/release.yml` has a `rust-core` matrix that, when Codeman
+itself was published, builds the sidecar on linux-x64, linux-arm64, macos-arm64
+and win-x64, then uploads `codeman-core-<platform>` and its
+`.fingerprint.json` to the `codeman@<version>` GitHub release with the workflow
+`GITHUB_TOKEN`. No new secrets are used and the npm publish step is unchanged.
+A failed sidecar build shows as its own job and never rolls back npm; rerun that
+job to retry the upload (assets are clobbered).
 
 ## Fallback guarantees
 
@@ -106,8 +154,13 @@ the unchanged `readFile` implementation.
 ## Tests
 
 - `test/rust-core-activation.test.ts` — all activation states, missing and
-  non-executable binaries, unknown/empty values, auto-activated transcript and
-  walk jobs, and the real staged binary when present.
+  non-executable binaries, unknown/empty values, explicit opt-in job wiring,
+  and the real staged binary when present.
+- `test/rust-core-binary-compat.test.ts` — ELF/Mach-O/PE header fixtures for
+  linux-x64, linux-arm64, macos-arm64 and win32-x64, truncated/unknown files,
+  foreign-binary auto-off without a spawn, and the explicit override.
+- `test/fetch-rust-core.test.ts` — asset naming, fingerprint validation,
+  atomic 0755 staging, local `file://` and injected downloaders.
 - `test/rust-core-integration.test.ts` — sidecar protocol, real-binary parity,
   and fallbacks.
 - `test/rust-file-walk.test.ts` — route-level exact parity and walk fallbacks.
