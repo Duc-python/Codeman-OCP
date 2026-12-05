@@ -75,7 +75,8 @@ describe.skipIf(process.platform === 'win32')('rust file walk fallback', () => {
     seedTree(root);
     const harness = await harnessFor(root);
     try {
-      delete process.env.CODEMAN_RUST_CORE;
+      // Explicit off: with a staged binary present, an unset flag now auto-enables.
+      process.env.CODEMAN_RUST_CORE = '0';
       delete process.env.CODEMAN_RUST_CORE_BIN;
       resetRustCoreResolution();
       const baseline = await requestData(harness, 'widget');
@@ -151,7 +152,7 @@ describe.skipIf(process.platform === 'win32' || !existsSync(realBinary))('rust f
   async function expectParity(workingDir: string, query: string, depth = 5): Promise<void> {
     const harness = await harnessFor(workingDir);
     try {
-      delete process.env.CODEMAN_RUST_CORE;
+      process.env.CODEMAN_RUST_CORE = '0';
       resetRustCoreResolution();
       const jsData = await requestData(harness, query, depth);
       const jsJson = JSON.stringify(jsData);

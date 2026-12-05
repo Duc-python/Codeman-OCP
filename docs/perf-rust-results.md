@@ -1,21 +1,24 @@
-# Rust core POC — wave 1 + wave 2 results
+# Rust core POC — wave 1 + wave 2 results, wave 3 production activation
 
 Status: wave 1 measured 2026-12-05 on `perf/wave1-rust-core` (worktree
 `/tmp/opencode/codeman-wt/rust-core`); wave 2 (file walk) measured 2026-12-05 on
-`perf/wave2-rust-walk` (worktree `/tmp/opencode/codeman-wt/rust-walk`).
-Owner: W4. Plan: [`docs/perf-rust-plan.md`](perf-rust-plan.md).
+`perf/wave2-rust-walk` (worktree `/tmp/opencode/codeman-wt/rust-walk`); wave 3
+(auto-activation, staged build and CI artifacts) landed on `perf/rust-prod`.
+Owner: W4. Plan: [`docs/perf-rust-plan.md`](perf-rust-plan.md). Activation,
+build and fallback details: [`docs/rust-core.md`](rust-core.md).
 
 ## Verdict
 
-| Candidate                     | Result                                                                                      | Decision                                                                              |
-| ----------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| JSONL transcript scan         | **2.05–2.42× faster**, identical parsed output, peak RSS 3 MB vs 96–1688 MB                 | **GO — integrated** in `SubagentWatcher.getTranscript()` behind `CODEMAN_RUST_CORE=1` |
-| Recursive walk + query match  | **13.5×** repo cold, **1.10–1.28×** on `node_modules`; exact parity after ICU collation     | **GO — integrated** in the Files search route behind `CODEMAN_RUST_CORE=1`            |
-| ANSI strip + pane analysis    | Cold 2.5–9.5×, but warm 0.83–1.19× on a real pane; sidecar spawn dominates per-capture work | **NO-GO for a sidecar** (a napi addon would need its own per-event proof)             |
-| Image thumbnail decode/resize | Not measured                                                                                | Out of time; no recommendation                                                        |
+| Candidate                     | Result                                                                                      | Decision                                                                               |
+| ----------------------------- | ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| JSONL transcript scan         | **2.05–2.42× faster**, identical parsed output, peak RSS 3 MB vs 96–1688 MB                 | **GO — auto-enabled** in `SubagentWatcher.getTranscript()` when a staged binary exists |
+| Recursive walk + query match  | **13.5×** repo cold, **1.10–1.28×** on `node_modules`; exact parity after ICU collation     | **GO — auto-enabled** in the Files search route when a staged binary exists            |
+| ANSI strip + pane analysis    | Cold 2.5–9.5×, but warm 0.83–1.19× on a real pane; sidecar spawn dominates per-capture work | **NO-GO for a sidecar** (a napi addon would need its own per-event proof)              |
+| Image thumbnail decode/resize | Not measured                                                                                | Out of time; no recommendation                                                         |
 
-The transcript scan and the file walk clear every gate on a real workload with exact parity; both
-are opt-in integrations. The JS path remains the default and the fallback for every failure.
+The transcript scan and the file walk clear every gate on a real workload with exact parity. They
+auto-enable when `dist/rust/codeman-core` is present and executable; `CODEMAN_RUST_CORE=0` forces
+the JS path, and the JS path remains the fallback for every failure.
 
 ## Environment
 
@@ -147,20 +150,28 @@ Shipped integration:
 
 - `crates/codeman-core/` — release sidecar (`scan-transcript`, `walk`, `ansi`, plus the `job` NDJSON
   protocol). Unit tests for matcher glob semantics, walk caps, transcript limits and ANSI strip.
-- `src/utils/rust-core.ts` — flag check, binary resolution, one-job spawn, timeout/output caps, and
+- `src/utils/rust-core.ts` — activation, binary resolution, one-job spawn, timeout/output caps, and
   strict `ok:true` validation. Any failure returns `null`.
 - `src/subagent-watcher.ts` — one branch in `getTranscript()`; the original JS path below it is
   untouched.
-- `test/rust-core-integration.test.ts` — real binary parity (skipped when the release build is
-  absent), fake-sidecar success, missing binary, non-zero exit, malformed stdout, `ok:false`,
-  spawn failure, timeout, limit forwarding, and JS fallback.
+- `scripts/build-rust.mjs` — optional release build, staging into `dist/rust/`, and a `--check`
+  fingerprint that proves the staged binary matches the current sources. `npm run build` calls it
+  only when cargo is present and never fails because of it.
+- `.github/workflows/rust-prebuilt.yml` — native linux-x64/arm64 and macos-x64/arm64 artifacts.
+- `test/rust-core-integration.test.ts`, `test/rust-core-activation.test.ts`,
+  `test/build-rust-script.test.ts` — protocol parity, every activation state, fallbacks, auto-staged
+  binary activation, and build/check behavior.
 
 Binary resolution (no `package.json` change):
 
 1. `CODEMAN_RUST_CORE_BIN` (authoritative when set, for tests/ops);
-2. `<repo>/dist/rust/codeman-core` (packaged layout);
+2. `<repo>/dist/rust/codeman-core` (staged build/artifact layout);
 3. `<repo>/target/release/codeman-core` (`cargo build --release` workspace);
 4. `<repo>/crates/codeman-core/target/release/codeman-core` (standalone crate build).
+
+With `CODEMAN_RUST_CORE` unset, the first candidate is used only when it is executable; `0`/`false`
+opts out and `1`/`true` opts in regardless of the binary. Full behavior is in
+[`docs/rust-core.md`](rust-core.md).
 
 The integration is **one spawn per `getTranscript` call**, never per PTY chunk or timer. That call
 backs a user-triggered transcript view, so a ~3 ms spawn is below the request's noise floor. A
@@ -181,14 +192,14 @@ Wave 2 fixes it in the sidecar:
 - `icu_collator`/`icu_locale_core` build the per-folder collator from the locale Node reports, so
   the comparator matches V8's default `localeCompare`; the sort is stable, so collation ties keep
   readdir order exactly as JS's stable `Array#sort` does.
-- `src/utils/rust-file-walk.ts` is the opt-in bridge. It validates the payload strictly and rebuilds
-  each match in the route's property order (`name, path, type, size, extension`) because serde
-  sorts JSON object keys; the route compares/renders the same bytes either way.
+- `src/utils/rust-file-walk.ts` is the bridge. It validates the payload strictly and rebuilds
+  each match in the route's property order (`name`, `path`, `type`, `size`, `extension`) because
+  serde sorts JSON object keys; the route compares/renders the same bytes either way.
 - `src/web/routes/file-routes.ts` calls it only in search mode, only for a walk inside the session's
   workspace (outside worktrees keep the absolute-path JS branch and a non-numeric `depth` falls
-  back), behind `CODEMAN_RUST_CORE=1`. Missing binary, spawn error, non-zero exit, timeout,
-  malformed stdout, `ok:false`, or a malformed payload all return `null` and run the untouched JS
-  walk.
+  back). It auto-enables when a staged binary exists; `CODEMAN_RUST_CORE=0` opts out. Missing binary,
+  spawn error, non-zero exit, timeout, malformed stdout, `ok:false`, or a malformed payload all
+  return `null` and run the untouched JS walk.
 - `test/rust-file-walk.test.ts` compares the full route payload with the flag off vs on for
   `file-query`, `package.json` and `*.test.ts` over the repo, plus a depth-bounded `node_modules`
   sample; it asserts the exact path list, order, counts and `truncated`. It also covers every
@@ -211,9 +222,10 @@ versus the Rust `image` crate remains an open follow-up.
 
 ## Risks and limits
 
-- **No prebuilt artifact.** `target/release/codeman-core` is local build output; nothing is committed
-  and `npm install` is unchanged. Production packaging (linux-x64/arm64 + macOS) is phase 4. Until a
-  binary is placed in `dist/rust/`, the flag falls back to JS everywhere.
+- **No published artifact.** `scripts/build-rust.mjs` stages a local binary and the CI workflow
+  uploads four platform artifacts, but nothing is committed to git and `npm install` does not build
+  Rust. A machine with no staged binary (and no cargo build) simply uses JS; a release needs to
+  download the matching artifact or run the build. `dist/` is gitignored.
 - **Transcript corpus.** No Claude `agent-*.jsonl` existed on this box; see the data section. The
   parse result is schema-real, but the byte volume is repeated real payloads.
 - **One request at a time.** The sidecar has no daemon; concurrent transcript views or file searches
@@ -236,9 +248,12 @@ versus the Rust `image` crate remains an open follow-up.
 
 ```bash
 export PATH="$HOME/.cargo/bin:$PATH"
-cargo build --release
+node scripts/build-rust.mjs
+node scripts/build-rust.mjs --check
 node scripts/bench/rust-vs-js.mjs --runs 5
-npx vitest run --config config/vitest.ci.config.ts test/rust-core-integration.test.ts test/rust-file-walk.test.ts
+npx vitest run --config config/vitest.ci.config.ts \
+  test/rust-core-activation.test.ts test/build-rust-script.test.ts \
+  test/rust-core-integration.test.ts test/rust-file-walk.test.ts
 npx tsc --noEmit
 ```
 

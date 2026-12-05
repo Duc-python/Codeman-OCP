@@ -75,9 +75,9 @@ describe.skipIf(process.platform === 'win32')('rust sidecar bridge', () => {
     expect(entries).toEqual([{ type: 'assistant', timestamp: '2026-01-01T00:00:00Z', requestedLimit: 2 }]);
   });
 
-  it('returns null when the flag is off', async () => {
+  it('returns null when the flag is explicitly off', async () => {
     process.env.CODEMAN_RUST_CORE_BIN = fakeSidecar('ok.mjs', 'process.exit(0);');
-    delete process.env.CODEMAN_RUST_CORE;
+    process.env.CODEMAN_RUST_CORE = '0';
     expect(await scanTranscriptWithRust('/tmp/does-not-matter')).toBeNull();
   });
 

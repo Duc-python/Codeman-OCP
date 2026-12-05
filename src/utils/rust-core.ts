@@ -1,11 +1,12 @@
 /**
  * @fileoverview Optional Rust sidecar bridge (wave-1 perf POC).
  *
- * The sidecar is strictly opt-in: `CODEMAN_RUST_CORE=1` plus a binary that
- * resolves from the repo/dist layout. Every failure mode — missing binary,
- * spawn error, non-zero exit, timeout, oversized or malformed stdout, `ok:false`
- * — returns `null`, and the caller keeps its existing JavaScript path. Nothing
- * here changes behaviour when the flag is absent.
+ * The sidecar auto-enables when a binary resolves from the repo/dist layout and
+ * is executable. `CODEMAN_RUST_CORE=0|false` opts out, `1|true` opts in even if
+ * the binary is missing (the job then falls back). Every failure mode — missing
+ * binary, spawn error, non-zero exit, timeout, oversized or malformed stdout,
+ * `ok:false` — returns `null`, and the caller keeps its existing JavaScript
+ * path.
  *
  * Protocol: one JSON request on stdin, one JSON response on stdout:
  *   {"op":"scan_transcript","path":"…","limit":100}
@@ -15,7 +16,7 @@
  */
 
 import { spawn } from 'node:child_process';
-import { existsSync, statSync } from 'node:fs';
+import { accessSync, constants, existsSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -24,12 +25,39 @@ const DEFAULT_MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
 
 let cachedResolution: { key: string; binary: string | null } | null = null;
 
+/** A regular file the OS will actually try to execute (POSIX exec bit/ACL). */
+export function isExecutableFile(file: string): boolean {
+  try {
+    if (!statSync(file).isFile()) return false;
+    if (process.platform === 'win32') return true;
+    accessSync(file, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Whether the Rust core is explicitly enabled. Any value other than `1`
- * (including unset, `0`, `true`) keeps the JS path.
+ * Whether the Rust core is enabled.
+ *
+ * | `CODEMAN_RUST_CORE` | Result                                      |
+ * | ------------------- | ------------------------------------------- |
+ * | `0` / `false`       | OFF (explicit opt-out)                      |
+ * | `1` / `true`        | ON (explicit opt-in; a missing binary falls back per job) |
+ * | unset / empty       | ON only when the resolved binary is present and executable |
+ * | anything else       | OFF (a typo cannot silently enable the sidecar) |
+ *
+ * The unset case is what makes a binary built by `scripts/build-rust.mjs`
+ * activate without any environment change; `CODEMAN_RUST_CORE=0` is the
+ * reliable kill switch.
  */
 export function rustCoreEnabled(): boolean {
-  return process.env.CODEMAN_RUST_CORE === '1';
+  const raw = process.env.CODEMAN_RUST_CORE?.trim().toLowerCase();
+  if (raw === '0' || raw === 'false') return false;
+  if (raw === '1' || raw === 'true') return true;
+  if (raw !== undefined && raw !== '') return false;
+  const binary = resolveRustCoreBinary();
+  return binary !== null && isExecutableFile(binary);
 }
 
 /**
@@ -38,7 +66,9 @@ export function rustCoreEnabled(): boolean {
  *  2. `<repo>/dist/rust/codeman-core` — packaged layout;
  *  3. `<repo>/target/release/codeman-core` — `cargo build --release` workspace;
  *  4. `<repo>/crates/codeman-core/target/release/codeman-core` — standalone build.
- * No `package.json` change is involved.
+ * No `package.json` change is involved. This returns the path whether or not it
+ * is executable; auto-activation checks that separately so an explicit
+ * `CODEMAN_RUST_CORE=1` still reaches the spawn-failure fallback.
  */
 export function resolveRustCoreBinary(): string | null {
   const key = `${process.env.CODEMAN_RUST_CORE_BIN ?? ''}\0${process.cwd()}`;

@@ -6,6 +6,7 @@
  * Steps:
  *   0. Preflight: the build-time packages resolve (nothing is touched before it)
  *   1. TypeScript compilation
+ *   1b. Optional Rust sidecar (only when cargo is on PATH; never fatal)
  *   2. Copy static assets (web/public, templates)
  *   3. Build vendor xterm bundles
  *   4. Minify frontend assets (app.js, styles.css, mobile.css)
@@ -13,7 +14,7 @@
  *   6. Compress with gzip + brotli
  */
 
-import { execSync } from 'child_process';
+import { execSync, spawnSync } from 'child_process';
 import { createRequire } from 'module';
 import { appendFileSync, readFileSync, writeFileSync, renameSync } from 'fs';
 import { createHash } from 'crypto';
@@ -55,6 +56,34 @@ if (missingModules.length > 0) {
 // 1. TypeScript compilation
 run('tsc', 'tsc');
 run('chmod dist/index.js', 'chmod +x dist/index.js');
+
+// 1b. Optional Rust sidecar. The server auto-enables it when dist/rust holds an
+// executable binary; without cargo (or with CODEMAN_BUILD_RUST=0) the JS path is
+// still the fallback and this step is a no-op. A Rust failure is always
+// non-fatal: `npm run build` must not depend on a local Rust toolchain.
+{
+  const rustMode = (process.env.CODEMAN_BUILD_RUST ?? '').trim().toLowerCase();
+  const cargo =
+    rustMode === '0' || rustMode === 'false' ? null : spawnSync('cargo', ['--version'], { stdio: 'ignore' });
+  if (rustMode === '0' || rustMode === 'false') {
+    console.log('\n[build] Rust sidecar: skipped (CODEMAN_BUILD_RUST=0)');
+  } else if (cargo?.error || cargo?.status !== 0) {
+    console.log('\n[build] Rust sidecar: skipped (cargo not on PATH)');
+  } else {
+    console.log('\n[build] Rust sidecar');
+    try {
+      const rust = spawnSync(process.execPath, [join(ROOT, 'scripts', 'build-rust.mjs')], {
+        cwd: ROOT,
+        stdio: 'inherit',
+      });
+      if (rust.error || rust.status !== 0) {
+        console.warn('[build] Rust sidecar failed; continuing with the JavaScript fallback.');
+      }
+    } catch (error) {
+      console.warn(`[build] Rust sidecar failed; continuing with the JavaScript fallback: ${error}`);
+    }
+  }
+}
 
 // 2. Copy static assets (clean first to remove stale hashed files from previous builds)
 run('clean public', 'rm -rf dist/web/public');
