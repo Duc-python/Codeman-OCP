@@ -1115,6 +1115,7 @@ The JSON form is what Claude Desktop, Cursor and Gemini CLI take. Add `"CODEMAN_
 | `list_sessions` | Every session you can see, with its run mode, status, folder, and whether these tools may prompt it |
 | `start_session` | A new worker in a case (a fresh scratch folder, or an existing case) in any installed CLI; waits until it can take a prompt |
 | `send_prompt` | Types a one-line prompt and presses Enter; optionally waits for the end of the turn |
+| `assign_task` | Stores one brief in several inboxes, then starts each turn with a prompt (or only posts with `post_only`); reports each target |
 | `wait_for_session` | Waits for a signal (`stop`, `blocked`, `idle`, `working`, `exit`) or a literal marker in the output |
 | `read_output` | The last answer, the whole conversation, or the last bytes of the terminal |
 | `read_inbox` | Pending messages for a session; omit the id to read this session's own inbox |
@@ -1128,7 +1129,7 @@ Rules the server enforces rather than documents:
 - **It never guesses a server.** The URL comes from `CODEMAN_API_URL` or `--url`; without one it still starts and lists its tools, and every call says how to configure it.
 - **Only its own sessions.** Prompting, interrupting and deleting are limited to sessions this server started (and, run inside a Codeman session, that session's own workers). Listing, reading and waiting work on everything. `codeman mcp --allow-any-session` lifts the limit, for a user who wants an assistant to drive their existing tabs. It never acts on the session it runs in.
 - **Waits fit the client.** A wait defaults to 45 s (Codex cuts MCP tools off at 60 s by default) and is capped at 600 s; `timed_out` / `still_working` means call again.
-- **The inbox is part of the loop.** `read_inbox` at the start of a task and before reporting done; `post_message` for context another session should pick up; `ack_inbox` once handled. Nothing is typed into a receiver's pane by `post_message`.
+- **The inbox is part of the loop.** `read_inbox` at the start of a task and before reporting done; `post_message` for context another session should pick up; `ack_inbox` once handled. Nothing is typed into a receiver's pane by `post_message`. `assign_task` is the fan-out form: one brief in several inboxes, then the starting prompt to each (or `post_only`), with a per-target result.
 - **Both protocol eras.** It answers the 2026-07-28 revision (per-request `_meta`, `server/discover`) and the `initialize` handshake of 2024-11-05 to 2025-11-25.
 
 ### Hooks (events flowing _back_ to Codeman)
