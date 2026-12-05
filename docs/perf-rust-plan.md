@@ -162,3 +162,19 @@ next one (a racing idle event is re-evaluated, not dropped); a respawn resets
 `hasCompletedTurn`; MCP `assign_task` `post_only` no longer requires prompt control; the
 default assign prompt names a runnable `codeman agent report --to <id>`; and a server with no
 session no longer tells workers to report to a lead that does not exist.
+
+### Wave 6 results (2026-12-05)
+
+- **CI gate green on this box**: 798 files / 18,320 tests in 866 s — 18,210 passed, 110
+  skipped (32 root-only docker cases + 78 pre-existing platform/pty skips). Test-only
+  fixes: root-aware install/docker guards, release URL derived from `package.json`,
+  spreadsheet assets prepared inside the test, and a monotonic-clock tab-arrival test
+  (this WSL2 box steps `Date.now` backwards, so the product's 2 s timer could bail).
+- **Auto-report durability**: `agent-auto-report.json` (0600, tmp+rename, capped at 1000
+  entries) persists the per-session response hash, so a restart no longer reposts the
+  same finished turn. A failed post is persisted as attempted too.
+- **Rust per-platform**: auto mode reads the ELF/Mach-O/PE header and enables the sidecar
+  only for a binary built for this platform/arch; explicit `CODEMAN_RUST_CORE=1` keeps
+  the old per-job fallback. The release workflow attaches `codeman-core-<platform>` for
+  linux-x64/arm64, macos-x64/arm64 and win-x64, and `scripts/fetch-rust-core.mjs` stages
+  the matching asset with fingerprint + SHA-256 verification (no postinstall hook).
