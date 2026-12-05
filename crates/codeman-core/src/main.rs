@@ -99,6 +99,7 @@ fn run_cli(args: &[String]) -> Result<Value, String> {
                 max_matches: flag_usize(args, "--max-matches").unwrap_or(walk::DEFAULT_MAX_MATCHES),
                 include_hidden: has_flag(args, "--include-hidden"),
                 exclude_dirs,
+                locale: flag(args, "--locale"),
                 hash_only: has_flag(args, "--hash-only"),
                 repeat,
             };
@@ -134,13 +135,20 @@ fn dispatch(request: &Value) -> Result<Value, String> {
         "file_search" => {
             let root = str_field(request, "root")?.to_string();
             let query = str_field_opt(request, "query").unwrap_or_default();
-            let mut exclude_dirs = walk::DEFAULT_EXCLUDES
-                .iter()
-                .map(|name| (*name).to_string())
-                .collect::<Vec<_>>();
-            if let Some(Value::Array(items)) = request.get("exclude_dirs") {
-                exclude_dirs.extend(items.iter().filter_map(Value::as_str).map(str::to_string));
-            }
+            // The caller sends the authoritative set: the route's excludes are
+            // the contract. Only a request without the field falls back to the
+            // built-in defaults.
+            let exclude_dirs = match request.get("exclude_dirs") {
+                Some(Value::Array(items)) => items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect(),
+                _ => walk::DEFAULT_EXCLUDES
+                    .iter()
+                    .map(|name| (*name).to_string())
+                    .collect(),
+            };
             walk::search(&walk::WalkRequest {
                 root,
                 display_root: str_field_opt(request, "display_root"),
@@ -154,6 +162,7 @@ fn dispatch(request: &Value) -> Result<Value, String> {
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
                 exclude_dirs,
+                locale: str_field_opt(request, "locale"),
                 hash_only: request
                     .get("hash_only")
                     .and_then(Value::as_bool)

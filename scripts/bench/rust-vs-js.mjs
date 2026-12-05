@@ -488,8 +488,13 @@ async function benchWalk(name, root, query, caps) {
     '--max-matches',
     String(caps.maxMatches),
   ];
+  // The JS reference sorts with the process's default locale (`localeCompare`),
+  // so make the Rust walk use the exact same ICU locale instead of its en-US
+  // default. On an en-US box the two are identical; this keeps the harness
+  // reproducible elsewhere.
+  const locale = new Intl.Collator().resolvedOptions().locale;
   const jsArgs = [jsImpl, 'walk', '--root', root, '--query', query, ...capArgs, '--hash-only'];
-  const rustArgs = ['walk', '--root', root, '--query', query, ...capArgs, '--hash-only'];
+  const rustArgs = ['walk', '--root', root, '--query', query, ...capArgs, '--locale', locale, '--hash-only'];
   const coldRuns = quick ? 2 : name.startsWith('node_modules') ? 3 : 7;
   const warmSamples = name.startsWith('node_modules') ? 2 : 3;
   const jsCold = measureCold(process.execPath, jsArgs, coldRuns);

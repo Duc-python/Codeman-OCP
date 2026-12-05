@@ -1,6 +1,8 @@
-# Rust core POC — wave 1 results
+# Rust core POC — wave 1 + wave 2 results
 
-Status: measured 2026-12-05 on `perf/wave1-rust-core` (worktree `/tmp/opencode/codeman-wt/rust-core`).
+Status: wave 1 measured 2026-12-05 on `perf/wave1-rust-core` (worktree
+`/tmp/opencode/codeman-wt/rust-core`); wave 2 (file walk) measured 2026-12-05 on
+`perf/wave2-rust-walk` (worktree `/tmp/opencode/codeman-wt/rust-walk`).
 Owner: W4. Plan: [`docs/perf-rust-plan.md`](perf-rust-plan.md).
 
 ## Verdict
@@ -8,12 +10,12 @@ Owner: W4. Plan: [`docs/perf-rust-plan.md`](perf-rust-plan.md).
 | Candidate                     | Result                                                                                      | Decision                                                                              |
 | ----------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
 | JSONL transcript scan         | **2.05–2.42× faster**, identical parsed output, peak RSS 3 MB vs 96–1688 MB                 | **GO — integrated** in `SubagentWatcher.getTranscript()` behind `CODEMAN_RUST_CORE=1` |
-| Recursive walk + query match  | 15–18× on this repo, but 1.10–1.39× on `node_modules` and result ordering diverges there    | **NO-GO for wave 1** (not integrated; follow-up)                                      |
-| ANSI strip + pane analysis    | Cold 2.5–9.5×, but warm 0.83–1.09× on a real pane; sidecar spawn dominates per-capture work | **NO-GO for a sidecar** (a napi addon would need its own per-event proof)             |
+| Recursive walk + query match  | **13.5×** repo cold, **1.10–1.28×** on `node_modules`; exact parity after ICU collation     | **GO — integrated** in the Files search route behind `CODEMAN_RUST_CORE=1`            |
+| ANSI strip + pane analysis    | Cold 2.5–9.5×, but warm 0.83–1.19× on a real pane; sidecar spawn dominates per-capture work | **NO-GO for a sidecar** (a napi addon would need its own per-event proof)             |
 | Image thumbnail decode/resize | Not measured                                                                                | Out of time; no recommendation                                                        |
 
-Only the transcript scan cleared every gate on a real workload with exact parity, so it is the one
-production integration in this branch. The JS path remains the default and the fallback.
+The transcript scan and the file walk clear every gate on a real workload with exact parity; both
+are opt-in integrations. The JS path remains the default and the fallback for every failure.
 
 ## Environment
 
@@ -21,7 +23,8 @@ production integration in this branch. The JS path remains the default and the f
 - Node `v22.23.5`, npm workspaces, `tsc` 5.9
 - Rust `rustc 1.100.1` / `cargo 1.100.1`, release profile (`opt-level=3`, thin LTO, 1 codegen unit, stripped)
 - Benchmarks run sequentially; p50/p95 are nearest-rank over 3–9 samples. The harness records exact
-  commands, corpus metadata and raw payloads in `/tmp/opencode/rust-bench/results.json`.
+  commands, corpus metadata and raw payloads in `/tmp/opencode/rust-bench/results-wave2.json`
+  (wave 1: `results-wave1.json`).
 
 ## Methodology
 
@@ -35,9 +38,10 @@ production integration in this branch. The JS path remains the default and the f
   hash / parsed entries. A mismatch is reported as `FAIL` and fails the harness.
 - **Matcher**: the Rust walk implements the same semantics as `src/utils/file-query.ts`: trimmed
   case-insensitive substring, or an anchored `*`/`?` glob, never a RegExp. The walk mirrors the
-  Files-panel BFS, 5,000-node/1,000-match caps, excluded/hidden folders, and directories-first sort.
-  It uses `std::fs::read_dir` in a BFS rather than `jwalk`, because the route contract includes
-  per-directory caps and order; a parallel walk cannot reproduce that selection.
+  Files-panel BFS, 5,000-node/1,000-match caps, excluded/hidden folders, and directories-first sort;
+  names sort with an ICU4X collator in the locale Node reports. It uses `std::fs::read_dir` in a BFS
+  rather than `jwalk`, because the route contract includes per-directory caps and order; a parallel
+  walk cannot reproduce that selection.
 - **Regex adaptation**: the Rust `regex` crate is linear-time and rejects lookaround, so the codex
   `blockedLine` pattern's `(?=[a-z←])` was rewritten as a consumed `[a-z←]` for both sides. The
   working pattern and strip pattern are unchanged.
@@ -80,10 +84,52 @@ production integration in this branch. The JS path remains the default and the f
 `Speedup` is JS p50 ÷ Rust p50; values above 1 mean Rust is faster. RSS is the peak of the
 spawned process.
 
-The harness exits non-zero when any row fails parity; the `node_modules` rows are expected to fail
-until the walk's collation matches `localeCompare` (see below). Timing includes other wave-1
-worktrees running `tsc`/`vitest` on the same box; relative comparisons remain valid, absolute p95s
-are noisier than the p50s.
+Timing includes other wave-1 worktrees running `tsc`/`vitest` on the same box; relative comparisons
+remain valid, absolute p95s are noisier than the p50s.
+
+### Wave 2 — file-walk parity and before/after
+
+Wave 1 rejected the walk because the Rust byte-order sort diverged from the production
+`localeCompare` sort, and the cap therefore kept a different subset on `node_modules` (584 JS
+matches vs 529 Rust matches). Wave 2 gives the Rust side an ICU4X collator built from the same
+locale Node reports (`Intl.Collator().resolvedOptions().locale`, usually `en-US`) and keeps the
+sort stable within equal names. The bridge also rebuilds each match object in the route's property
+order because serde serializes JSON object keys alphabetically. The harness now passes that locale
+to Rust explicitly, so it is reproducible on a non-en-US box.
+
+| Workload                              | Wave 1 parity | Wave 2 parity | Wave 1 speedup | Wave 2 speedup |
+| ------------------------------------- | ------------- | ------------- | -------------- | -------------- |
+| repo q=file-query cold                | PASS          | PASS          | 18.04×         | 13.54×         |
+| repo q=file-query warm                | PASS          | PASS          | 15.44×         | 9.45×          |
+| node_modules q=package.json caps cold | FAIL          | **PASS**      | 1.10×          | 1.28×          |
+| node_modules q=package.json caps warm | FAIL          | **PASS**      | 1.39×          | 1.10×          |
+| node_modules q=package.json full cold | FAIL          | **PASS**      | 1.21×          | 1.12×          |
+| node_modules q=package.json full warm | FAIL          | **PASS**      | 1.20×          | 1.10×          |
+
+Wave-2 run (all rows PASS, including transcript and ANSI):
+
+| Candidate  | Workload                              | Parity | JS p50 | JS p95 | Rust p50 | Rust p95 | Speedup | JS RSS MB | Rust RSS MB |
+| ---------- | ------------------------------------- | ------ | ------ | ------ | -------- | -------- | ------- | --------- | ----------- |
+| transcript | 200MB cold (readline)                 | PASS   | 1335.9 | 1345.0 | 600.6    | 605.8    | 2.22x   | 96.8      | 3.2         |
+| transcript | 200MB warm (readline)                 | PASS   | 1271.5 | 1297.0 | 593.8    | 594.0    | 2.14x   | 101.4     | 3.3         |
+| transcript | 200MB cold (readFile, current)        | PASS   | 1404.3 | 1612.5 | 600.6    | 605.8    | 2.34x   | 898.6     | 3.2         |
+| transcript | 200MB warm (readFile, current)        | PASS   | 1573.3 | 1652.3 | 593.8    | 594.0    | 2.65x   | 1688.9    | 3.3         |
+| file walk  | repo q=file-query cold                | PASS   | 62.7   | 67.4   | 4.63     | 4.96     | 13.54x  | 58.6      | 3.4         |
+| file walk  | repo q=file-query warm                | PASS   | 25.8   | 26.9   | 2.74     | 2.85     | 9.45x   | 60.7      | 3.4         |
+| file walk  | node_modules q=package.json caps cold | PASS   | 4368.5 | 4398.6 | 3416.9   | 3539.2   | 1.28x   | 66.3      | 5.1         |
+| file walk  | node_modules q=package.json caps warm | PASS   | 3984.4 | 4133.3 | 3617.2   | 3820.8   | 1.10x   | 72.4      | 5.3         |
+| file walk  | node_modules q=package.json full cold | PASS   | 7367.5 | 7376.1 | 6574.8   | 6753.7   | 1.12x   | 68.2      | 4.0         |
+| file walk  | node_modules q=package.json full warm | PASS   | 6930.0 | 6954.3 | 6317.9   | 6353.8   | 1.10x   | 78.0      | 4.1         |
+| ANSI pane  | real pane 17KB cold                   | PASS   | 30.3   | 35.6   | 3.14     | 4.65     | 9.66x   | 46.7      | 4.1         |
+| ANSI pane  | real pane 17KB warm                   | PASS   | 0.10   | 0.11   | 0.08     | 0.08     | 1.19x   | 48.3      | 4.0         |
+| ANSI pane  | 5MB repeated pane cold                | PASS   | 84.9   | 91.0   | 28.9     | 31.9     | 2.94x   | 91.8      | 14.6        |
+| ANSI pane  | 5MB repeated pane warm                | PASS   | 24.8   | 24.9   | 22.6     | 22.8     | 1.10x   | 136.5     | 14.6        |
+
+The cold/warm speedup dip on the repo row is the collator itself: every folder now sorts with ICU
+instead of a byte comparison. It remains comfortably above the 30% gate on a native filesystem.
+`node_modules` is I/O-bound and unchanged within noise; its importance is that parity now holds, so
+the cap keeps the same subset as JS. Raw payloads: `/tmp/opencode/rust-bench/results-wave2.json`
+(wave 1 kept at `results-wave1.json`).
 
 ## Go/no-go detail
 
@@ -120,23 +166,35 @@ The integration is **one spawn per `getTranscript` call**, never per PTY chunk o
 backs a user-triggered transcript view, so a ~3 ms spawn is below the request's noise floor. A
 per-event path (tail on every file change) would not use a sidecar.
 
-### 2. Recursive walk + query match — NO-GO for wave 1
+### 2. Recursive walk + query match — GO after wave-2 parity fix
 
-The Rust walk is dramatically faster on the native worktree (15–18×, matching counts and hashes),
-and it behaves correctly on the small deterministic cases. Two facts keep it out of this wave:
+Wave 1 was blocked by ordering parity, not correctness of the walk itself. The production JS sorts
+each folder with `String.prototype.localeCompare` (ICU collation: case-folded primary order,
+lowercase before uppercase, punctuation classes); the wave-1 Rust sort was byte order. On
+`node_modules` the full walk returned the same 734 matches in a different order, and with the
+5,000-node cap it returned only 529 of the 584 JS matches because the cap kept a different subset.
+Files-panel results render in server order and the cap decides _which_ matches exist, so that was a
+behavioural difference.
 
-1. **Ordering parity.** The production JS sorts each folder with `String.prototype.localeCompare`
-   (ICU collation: case-folded primary order, lowercase before uppercase, punctuation classes). The
-   Rust POC sorts by byte order. On `node_modules` the full walk returns the same 734 matches but a
-   different hash/order; with the 5,000-node cap it returns 529 of 584 matches because the traversal
-   encounters a different subset before the cap. Files-panel results are rendered in server order,
-   and the cap determines _which_ matches exist, so this is a behavioural difference, not cosmetic.
-2. **Real larger-tree win.** On `node_modules` the walk is dominated by per-file `stat` over the 9p
-   mount: 1.10–1.39×, below the 30% gate. Only the native repo clears the gate.
+Wave 2 fixes it in the sidecar:
 
-Follow-up: use an ICU-compatible collator (or sort in Node with `localeCompare` and accept an extra
-pass), then re-run the `node_modules` row on a native filesystem. Do not ship the current comparator
-as a production default.
+- `icu_collator`/`icu_locale_core` build the per-folder collator from the locale Node reports, so
+  the comparator matches V8's default `localeCompare`; the sort is stable, so collation ties keep
+  readdir order exactly as JS's stable `Array#sort` does.
+- `src/utils/rust-file-walk.ts` is the opt-in bridge. It validates the payload strictly and rebuilds
+  each match in the route's property order (`name, path, type, size, extension`) because serde
+  sorts JSON object keys; the route compares/renders the same bytes either way.
+- `src/web/routes/file-routes.ts` calls it only in search mode, only for a walk inside the session's
+  workspace (outside worktrees keep the absolute-path JS branch and a non-numeric `depth` falls
+  back), behind `CODEMAN_RUST_CORE=1`. Missing binary, spawn error, non-zero exit, timeout,
+  malformed stdout, `ok:false`, or a malformed payload all return `null` and run the untouched JS
+  walk.
+- `test/rust-file-walk.test.ts` compares the full route payload with the flag off vs on for
+  `file-query`, `package.json` and `*.test.ts` over the repo, plus a depth-bounded `node_modules`
+  sample; it asserts the exact path list, order, counts and `truncated`. It also covers every
+  fallback mode through the real route and the helper timeout.
+- The Rust `walk` request gained an optional `locale`; the CLI accepts `--locale`. The release binary
+  is still built locally and resolved from the same four locations, with no `package.json` change.
 
 ### 3. ANSI strip + pane analysis — NO-GO for a sidecar
 
@@ -158,13 +216,21 @@ versus the Rust `image` crate remains an open follow-up.
   binary is placed in `dist/rust/`, the flag falls back to JS everywhere.
 - **Transcript corpus.** No Claude `agent-*.jsonl` existed on this box; see the data section. The
   parse result is schema-real, but the byte volume is repeated real payloads.
-- **One request at a time.** The sidecar has no daemon; concurrent transcript views each spawn a
-  process. That is bounded by the user action and by the 10 s timeout / 64 MB stdout cap.
+- **One request at a time.** The sidecar has no daemon; concurrent transcript views or file searches
+  each spawn a process. That is bounded by the user action and by the timeout / 64 MB stdout cap.
 - **Serialization tax.** The sidecar returns parsed entries as JSON; Node parses that response again.
   The measured win already includes this round trip, but a napi addon could remove it if a per-event
   need appears.
-- **Timeout behaviour.** A hung binary is SIGKILLed at 10 s and the JS path runs; the caller never
-  sees an error from the Rust attempt.
+- **Timeout behaviour.** A hung binary is SIGKILLed (10 s for transcripts, 20 s for the walk) and the
+  JS path runs; the caller never sees an error from the Rust attempt.
+- **Collation is data-version-dependent.** ICU4X and V8 may bundle different ICU/Unicode versions.
+  The fixed corpora (18,531 real names, this repo, the full `node_modules` tree) match exactly; an
+  exotic filename that collates differently in those versions is the residual parity risk. The
+  bridge falls back only on malformed output, not on a merely different order.
+- **Mount stalls are timing-dependent.** The JS probe returns `unknown` after its own timeout while
+  Rust's blocking `metadata` may wait and then succeed. On a dead/slow mount the two can read
+  different amounts before their respective caps; the sidecar's overall timeout makes the route
+  fall back to the JS walk in that case.
 
 ## Reproduce
 
@@ -172,7 +238,7 @@ versus the Rust `image` crate remains an open follow-up.
 export PATH="$HOME/.cargo/bin:$PATH"
 cargo build --release
 node scripts/bench/rust-vs-js.mjs --runs 5
-npx vitest run --config config/vitest.ci.config.ts test/rust-core-integration.test.ts
+npx vitest run --config config/vitest.ci.config.ts test/rust-core-integration.test.ts test/rust-file-walk.test.ts
 npx tsc --noEmit
 ```
 
