@@ -1,6 +1,7 @@
 # Performance + Rust roadmap
 
-Status: wave 1 executing (2026-12-05). Owner: lead session `w1-CODEMAN-OCP: lead`.
+Status: waves 1-3 merged and deployed (2026-12-05); wave 4 executing. Owner: lead session
+`w1-CODEMAN-OCP: lead`.
 
 ## Goals
 
@@ -105,3 +106,33 @@ first-class, durable fan-out. Implement:
 - Rust: measured comparison table for file walk / JSONL scan / ANSI strip + a go/no-go recommendation
   with a named first production candidate, integrated behind a flag with fallback.
 - All three branches green on `tsc`, lint and their targeted tests; merged by the lead.
+
+## Wave 2-4 execution log (2026-12-05)
+
+### Shipped and deployed (`perf/wave1-base`, production `/root/.codeman/app`)
+
+| Area | Result | Measurement |
+| --- | --- | --- |
+| Startup fast path | `--version`/`--help` parse before the server graph | p50 1868.8 -> 24.8 ms, 2149.2 -> 252.1 ms; RSS 104 -> 46 MB |
+| Pane captures | async + coalesced capture loop | capture-loop block p50 3.83 -> 1.38 ms; probe CPU 3.21% -> 1.87% |
+| Rust JSONL transcript | sidecar, parity-exact, auto-enabled | 2.05-2.42x; Rust RSS 3 MB on the 200 MB corpus |
+| Rust file walk | sidecar, parity-exact, auto-enabled | repo 13.54x/9.45x; node_modules parity PASS |
+| Agent fan-out | `codeman agent assign`, MCP `assign_task` | durable brief per inbox + one-line start |
+| Push handoff | `codeman agent report`, `post --wake`, `CODEMAN_PARENT_SESSION_ID` | worker report wakes the lead without polling |
+| Inbox wake | `agentInboxWake` (opt-in, ON for this instance) | idle receiver wakes on post; verified live (`wake-ok`) |
+| Auto-report | `agentAutoReport` (default ON with parent) | verified live: child idle -> `[auto-report]` in parent inbox |
+
+### Wave 4 (running)
+
+- W2 `feat/auto-report-v2`: only report after a real completed turn; startup idle is not a turn.
+- W3 `perf/ci-audit-2`: full gate on the merged base with `--hookTimeout=60000`.
+- W4 `perf/wave2-hotspot`: profile the remaining request/terminal paths, fix the top one with a
+  measured >=20% p50/p95 win.
+
+### Known limitations
+
+- `auto-report` hash state is in memory: one duplicate report after a server restart.
+- OpenCode with no provider selected returns TUI chrome as its "last response"; auto-report v2
+  narrows or documents this.
+- The full `npm test` gate on this WSL box can exceed vitest's 10 s hook timeout under load;
+  run it quiet or with `--hookTimeout=60000` and triage timeouts against `master`.
