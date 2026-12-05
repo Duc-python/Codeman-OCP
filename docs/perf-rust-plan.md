@@ -152,3 +152,13 @@ first-class, durable fan-out. Implement:
 - **Dev-loop note**: `node_modules` on the 9p `/mnt/d` mount made the gate take hours. An ext4
   copy (`/tmp/opencode/nm/node_modules`) cut a targeted 8-file run from 95.6 s to 8.6 s and the
   full gate to ~16 min.
+
+### Agent-loop review (wave 4 addendum)
+
+An adversarial review of the shipped loop found and fixed seven gaps, each with a regression
+test: `report`/`post --wake` refuse a self target; a newer self-post no longer masks older
+teammate mail; auto-report reads the finished turn before keep-warm/inbox-wake can start the
+next one (a racing idle event is re-evaluated, not dropped); a respawn resets
+`hasCompletedTurn`; MCP `assign_task` `post_only` no longer requires prompt control; the
+default assign prompt names a runnable `codeman agent report --to <id>`; and a server with no
+session no longer tells workers to report to a lead that does not exist.
