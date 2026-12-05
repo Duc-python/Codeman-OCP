@@ -65,6 +65,12 @@ describe('agentInboxWake setting', () => {
     expect(SettingsUpdateSchema.safeParse({ agentInboxWake: 'yes' }).success).toBe(false);
   });
 
+  it('is exposed on the route context, so POST /inbox can reach the wake service', () => {
+    const server = new WebServer(0, false, true);
+    const ctx = (server as unknown as { createRouteContext(): { wakeInboxForSession?: unknown } }).createRouteContext();
+    expect(typeof ctx.wakeInboxForSession).toBe('function');
+  });
+
   it('has one App Settings switch, loaded only from an explicit true and saved by id', () => {
     expect(INDEX.split(`id="${ID}"`)).toHaveLength(2);
     expect(SETTINGS_UI).toContain(`document.getElementById('${ID}').checked = settings.agentInboxWake === true;`);
