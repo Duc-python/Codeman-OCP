@@ -136,3 +136,19 @@ first-class, durable fan-out. Implement:
   narrows or documents this.
 - The full `npm test` gate on this WSL box can exceed vitest's 10 s hook timeout under load;
   run it quiet or with `--hookTimeout=60000` and triage timeouts against `master`.
+
+### Wave 4 results (2026-12-05)
+
+- **Auto-report v2**: `Session.hasCompletedTurn` gates the report, so a spawned session that
+  goes idle before its first prompt posts nothing. Live E2E verified (fresh child idle -> no
+  mail). The opencode no-provider TUI limitation is documented, not guessed at.
+- **JS search walk**: `readdirBounded` replaces stat-then-readdir with one bounded readdir and
+  carries relative paths down the walk. Real 1,830-file tree: 22.64 -> 14.38 ms p50 (-36.5%),
+  28.80 -> 21.10 ms p95 (-26.7%); synthetic 2,400-entry tree 44.01 -> 24.49 ms p50. The
+  Rust-staged path is unchanged (spawn-dominated), so this is the no-binary fallback win.
+- **CI gate on the merged base**: 798 files / 18,307 tests, 950 s. Four environmental failures
+  reproduce on `master` (root EUID 0 install/docker tests, fork release-URL fixtures, missing
+  generated spreadsheet assets) and one real test-mock gap (`wakeInboxForSession`) was fixed.
+- **Dev-loop note**: `node_modules` on the 9p `/mnt/d` mount made the gate take hours. An ext4
+  copy (`/tmp/opencode/nm/node_modules`) cut a targeted 8-file run from 95.6 s to 8.6 s and the
+  full gate to ~16 min.
