@@ -1460,7 +1460,7 @@ export function registerSessionRoutes(
     const openCodeLaunch = await prepareOpenCodeLaunch(
       mode,
       mode === 'opencode' ? launchBody.openCodeConfig : undefined,
-      { remote: !!remote }
+      { remote: !!remote, workingDir }
     );
     if (!openCodeLaunch.ok) {
       return createErrorResponse(ApiErrorCode.OCP_NOT_READY, openCodeLaunch.message);
@@ -4761,7 +4761,7 @@ export function registerSessionRoutes(
     const qsOpenCodeLaunch = await prepareOpenCodeLaunch(
       mode,
       supportsOcpProxy(mode) ? qsLaunchConfigs.openCodeConfig : undefined,
-      { remote: !!remote, docker: !!docker }
+      { remote: !!remote, docker: !!docker, workingDir: workspacePath }
     );
     if (!qsOpenCodeLaunch.ok) {
       return createErrorResponse(ApiErrorCode.OCP_NOT_READY, qsOpenCodeLaunch.message);

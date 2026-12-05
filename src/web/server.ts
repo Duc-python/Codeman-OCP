@@ -4517,6 +4517,7 @@ export class WebServer extends EventEmitter {
               const launch = await prepareOpenCodeLaunch('opencode', savedState?.openCodeConfig, {
                 remote: !!session.remote,
                 docker: !!session.docker,
+                workingDir: session.workingDir,
               });
               if (!launch.ok) {
                 openCodeLaunchRefused = launch.message;

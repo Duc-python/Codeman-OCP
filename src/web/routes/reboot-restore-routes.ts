@@ -189,6 +189,7 @@ export function registerRebootRestoreRoutes(app: FastifyInstance, ctx: RebootRes
           const openCodeLaunch = await prepareOpenCodeLaunch(saved.mode ?? '', saved.openCodeConfig, {
             remote: !!saved.remote,
             docker: !!saved.docker,
+            workingDir: saved.workingDir,
           });
           if (!openCodeLaunch.ok) {
             failures.push({ sessionId: entry.sessionId, reason: 'ocp-not-ready' });

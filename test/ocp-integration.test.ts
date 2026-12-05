@@ -29,6 +29,16 @@ const state = vi.hoisted(() => ({
   throws: null as null | Error,
 }));
 
+const precreate = vi.hoisted(() => ({ id: null as string | null, calls: 0, dirs: [] as string[] }));
+
+vi.mock('../src/opencode-session-create.js', () => ({
+  createOpenCodeSessionId: vi.fn(async (options: { cwd: string }) => {
+    precreate.calls += 1;
+    precreate.dirs.push(options.cwd);
+    return precreate.id;
+  }),
+}));
+
 vi.mock('../src/ocp-client.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('../src/ocp-client.js')>();
   return {
@@ -60,6 +70,9 @@ describe('prepareOpenCodeLaunch', () => {
       pickTimeoutMs: 15_000,
       openCodeOnly: false,
     };
+    precreate.id = null;
+    precreate.calls = 0;
+    precreate.dirs = [];
   });
 
   it('keeps the plain launcher while OCP is disabled', async () => {
@@ -76,6 +89,59 @@ describe('prepareOpenCodeLaunch', () => {
       ok: true,
       config: { model: 'free', launcher: 'ocp', proxyKey: 'proxy.example:3128' },
     });
+  });
+
+  it('pins a server-created session id for a new local session', async () => {
+    state.settings.enabled = true;
+    state.pick = { ok: true, proxy: { key: 'proxy.example:3128' } };
+    precreate.id = 'ses_serverCreated123';
+
+    const result = await prepareOpenCodeLaunch('opencode', { model: 'free' }, { workingDir: '/tmp/work' });
+    expect(result).toEqual({
+      ok: true,
+      config: {
+        model: 'free',
+        launcher: 'ocp',
+        proxyKey: 'proxy.example:3128',
+        continueSession: 'ses_serverCreated123',
+      },
+    });
+    expect(precreate.calls).toBe(1);
+    expect(precreate.dirs).toEqual(['/tmp/work']);
+  });
+
+  it('resumes an explicit session id without minting another one', async () => {
+    state.settings.enabled = true;
+    state.pick = { ok: true, proxy: { key: 'proxy.example:3128' } };
+
+    const result = await prepareOpenCodeLaunch(
+      'opencode',
+      { continueSession: 'ses_existing' },
+      { workingDir: '/tmp/work' }
+    );
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.config?.continueSession).toBe('ses_existing');
+    expect(precreate.calls).toBe(0);
+  });
+
+  it('keeps the legacy client-minted fallback when pre-creation fails', async () => {
+    state.settings.enabled = true;
+    state.pick = { ok: true, proxy: { key: 'proxy.example:3128' } };
+    precreate.id = null;
+
+    const result = await prepareOpenCodeLaunch('opencode', undefined, { workingDir: '/tmp/work' });
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.config?.continueSession).toBeUndefined();
+    expect(precreate.calls).toBe(1);
+  });
+
+  it('never pre-creates a session for a remote or docker launch', async () => {
+    state.settings.enabled = true;
+    state.pick = { ok: true, proxy: { key: 'proxy.example:3128' } };
+
+    await prepareOpenCodeLaunch('opencode', undefined, { remote: true, workingDir: '/tmp/work' });
+    await prepareOpenCodeLaunch('opencode', undefined, { docker: true, workingDir: '/tmp/work' });
+    expect(precreate.calls).toBe(0);
   });
 
   it('refuses the launch when the pool has no proxy', async () => {

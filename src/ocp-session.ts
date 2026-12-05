@@ -18,8 +18,38 @@
 import type { OpenCodeConfig } from './types/session.js';
 import { supportsOcpProxy } from './config/cli-registry/registry.js';
 import { OcpClient, OcpError, readOcpSettings } from './ocp-client.js';
+import { createOpenCodeSessionId } from './opencode-session-create.js';
 
 export type OcpLaunchPreparation = { ok: true; config: OpenCodeConfig | undefined } | { ok: false; message: string };
+
+export interface OcpLaunchOptions {
+  remote?: boolean;
+  docker?: boolean;
+  /**
+   * Directory the conversation belongs to. When set, a NEW OpenCode session is
+   * created by OpenCode's own server before the TUI starts: a client-minted
+   * `ses_<codeman-id>` is rejected by the free tier before the first reply,
+   * while a server-created id can be resumed across proxy rotations.
+   */
+  workingDir?: string;
+}
+
+/**
+ * Give the TUI a session id that OpenCode itself created. Without this, the
+ * first prompt on a free-tier session dies with `provider.free-limit` on every
+ * proxy — rotating the proxy cannot help because the wall is not IP-scoped.
+ */
+async function withServerCreatedSession(
+  config: OpenCodeConfig,
+  workingDir: string | undefined
+): Promise<OpenCodeConfig> {
+  if (config.continueSession || !workingDir) return config;
+  const id = await createOpenCodeSessionId({
+    cwd: workingDir,
+    env: config.configContent ? { OPENCODE_CONFIG_CONTENT: config.configContent } : undefined,
+  });
+  return id ? { ...config, continueSession: id } : config;
+}
 
 function formatPool(pool: {
   total: number;
@@ -57,7 +87,7 @@ function errorMessage(error: unknown): string {
 export async function prepareOpenCodeLaunch(
   mode: string,
   config: OpenCodeConfig | undefined,
-  options: { remote?: boolean; docker?: boolean } = {}
+  options: OcpLaunchOptions = {}
 ): Promise<OcpLaunchPreparation> {
   if (!supportsOcpProxy(mode)) return { ok: true, config };
 
@@ -76,10 +106,8 @@ export async function prepareOpenCodeLaunch(
     if (!picked.ok || !picked.proxy) {
       return { ok: false, message: unavailableMessage(picked) };
     }
-    return {
-      ok: true,
-      config: { ...(config ?? {}), launcher: 'ocp', proxyKey: picked.proxy.key },
-    };
+    const pinned: OpenCodeConfig = { ...(config ?? {}), launcher: 'ocp', proxyKey: picked.proxy.key };
+    return { ok: true, config: await withServerCreatedSession(pinned, options.workingDir) };
   } catch (error) {
     return { ok: false, message: errorMessage(error) };
   }

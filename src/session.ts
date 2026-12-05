@@ -161,6 +161,7 @@ import {
   type OpenCodeFailureDetection,
 } from './opencode-quota-patterns.js';
 import { OcpClient, OcpError, readOcpSettings, type OcpSettings } from './ocp-client.js';
+import { createOpenCodeSessionId } from './opencode-session-create.js';
 import { defaultAgentMode } from './opencode-only.js';
 import { InteractivePtyExitBreaker } from './session-pty-exit-breaker.js';
 import { isGeneratedSessionName, SubmittedPromptTracker } from './session-auto-name.js';
@@ -844,6 +845,14 @@ export class Session extends EventEmitter {
 
   // OpenCode configuration (only for mode === 'opencode')
   private _openCodeConfig: OpenCodeConfig | undefined;
+  /**
+   * True when `continueSession` is the legacy `ses_<codeman-id>` minted before
+   * the TUI starts. OpenCode's free tier rejects that client-created session
+   * before the first reply, so `_ensureOpenCodeLaunchReady()` replaces it with
+   * a server-created id when it can. Not persisted: a restored session has
+   * already started at least once and keeps the id it recorded.
+   */
+  private _openCodeSessionIdIsFallback = false;
   // OCP quota rotation state. Runtime-only; the proxy KEY itself persists inside
   // _openCodeConfig and is restored with the session.
   private _openCodeQuotaRotationInFlight = false;
@@ -1166,9 +1175,13 @@ export class Session extends EventEmitter {
       this._allowedTools = config.allowedTools;
     }
 
-    // Apply OpenCode configuration. Every OpenCode session gets a deterministic
-    // `ses_<codeman-id>` so a respawn continues the same conversation instead of
-    // OpenCode's shared "most recent session" cursor (which another tab can move).
+    // Apply OpenCode configuration. A new session normally arrives with an id
+    // OpenCode's own server created (`prepareOpenCodeLaunch` or the backstop in
+    // `_ensureOpenCodeLaunchReady`) because the free tier rejects client-minted
+    // ids before the first reply. The deterministic `ses_<codeman-id>` remains
+    // as a fallback for resume-from-history and for a failed pre-create; either
+    // way a respawn passes the same id instead of OpenCode's shared "most
+    // recent session" cursor (which another tab can move).
     if (config.openCodeConfig) {
       this._openCodeConfig = config.openCodeConfig;
     }
@@ -1179,6 +1192,7 @@ export class Session extends EventEmitter {
         ...(this._openCodeConfig ?? {}),
         continueSession: existing || `ses_${safeId}`,
       };
+      this._openCodeSessionIdIsFallback = !existing;
     }
 
     // Apply Codex configuration
@@ -2453,7 +2467,10 @@ export class Session extends EventEmitter {
    */
   private async _ensureOpenCodeLaunchReady(): Promise<void> {
     if (!supportsOcpProxy(this.mode) || this._remote || this._docker || this._adopt) return;
-    if (this._openCodeConfig?.launcher === 'ocp' && this._openCodeConfig?.proxyKey) return;
+    if (this._openCodeConfig?.launcher === 'ocp' && this._openCodeConfig?.proxyKey) {
+      await this._replaceFallbackOpenCodeSessionId();
+      return;
+    }
 
     const settings = await readOcpSettings();
     if (!settings.enabled) {
@@ -2477,6 +2494,7 @@ export class Session extends EventEmitter {
         launcher: 'ocp',
         proxyKey: picked.proxy.key,
       };
+      await this._replaceFallbackOpenCodeSessionId();
     } catch (error) {
       throw new Error(
         error instanceof OcpError
@@ -2484,6 +2502,25 @@ export class Session extends EventEmitter {
           : getErrorMessage(error)
       );
     }
+  }
+
+  /**
+   * Replace the legacy Codeman-minted `ses_<id>` with a session OpenCode's own
+   * server created. Only the first launch of a session takes this path: once
+   * the server id is stored, `_openCodeSessionIdIsFallback` is false and every
+   * respawn/rotation reuses it verbatim.
+   */
+  private async _replaceFallbackOpenCodeSessionId(): Promise<void> {
+    if (!this._openCodeSessionIdIsFallback || !this._openCodeConfig?.continueSession) return;
+    const id = await createOpenCodeSessionId({
+      cwd: this.workingDir,
+      env: this._openCodeConfig.configContent
+        ? { OPENCODE_CONFIG_CONTENT: this._openCodeConfig.configContent }
+        : undefined,
+    });
+    if (!id) return;
+    this._openCodeConfig = { ...this._openCodeConfig, continueSession: id };
+    this._openCodeSessionIdIsFallback = false;
   }
 
   /**
