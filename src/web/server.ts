@@ -558,6 +558,15 @@ export class WebServer extends EventEmitter {
     },
     log: (message) => console.warn(message),
   });
+  /**
+   * Public entry for the inbox route: a post to an already-idle receiver wakes it
+   * now; a post to a busy receiver is picked up by the idle listener.
+   */
+  wakeInboxForSession(session: Session): void {
+    void this.inboxWake
+      .maybeWake(session.id)
+      .catch((err) => console.warn(`[InboxWake] ${session.id.slice(0, 8)}: ${getErrorMessage(err)}`));
+  }
   private sse: SseStreamManager;
   private store = getStore();
   private tabLayouts!: TabLayoutService;
@@ -2375,11 +2384,7 @@ export class WebServer extends EventEmitter {
     return {
       broadcast: this.broadcast.bind(this),
       keepWarmSchedule: (id: string) => void this.keepWarmService.schedule(id),
-      inboxWake: (session: Session) => {
-        void this.inboxWake
-          .maybeWake(session.id)
-          .catch((err) => console.warn(`[InboxWake] ${session.id.slice(0, 8)}: ${getErrorMessage(err)}`));
-      },
+      inboxWake: (session: Session) => this.wakeInboxForSession(session),
       batchTerminalData: this.batchTerminalData.bind(this),
       batchTaskUpdate: this.batchTaskUpdate.bind(this),
       broadcastSessionStateDebounced: this.broadcastSessionStateDebounced.bind(this),

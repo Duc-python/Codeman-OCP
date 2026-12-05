@@ -92,6 +92,9 @@ export function registerInboxRoutes(app: FastifyInstance, ctx: SessionPort): voi
     }
     // After the store, so a parked reader that wakes finds the message.
     sessionWaits.notifyInbox(id);
+    // And, when the receiver is already idle, start the turn a scheduled check-in
+    // would otherwise have to poll for. The port reads the setting; OFF is a no-op.
+    ctx.wakeInboxForSession?.(session);
     return {
       success: true,
       data: { sessionId: id, message: result.message, pending: result.pending, unseen: result.unseen },

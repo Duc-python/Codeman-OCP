@@ -16,6 +16,13 @@ export interface SessionPort {
    */
   lastResponseFor?: (session: Session, context?: string) => Promise<{ text: string; timestamp?: string }>;
   /**
+   * Evaluate the opt-in inbox wake for a receiver after a post. The implementation
+   * reads `agentInboxWake` itself; absent or OFF is a no-op. Called on the inbox
+   * POST path so an already-idle receiver is woken immediately, and on the idle
+   * transition for a receiver that was busy when the mail arrived.
+   */
+  wakeInboxForSession?(session: Session): void;
+  /**
    * Register a created session with the owner's tab layout. `placement.tabGroupId`
    * puts it at the end of that group in the same layout write (ignored when the
    * group is not in the owner's layout); without one (and without a parent that

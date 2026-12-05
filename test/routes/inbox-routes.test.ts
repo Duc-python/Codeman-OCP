@@ -9,7 +9,7 @@
  * The routes use the process-wide `agentInbox` and `sessionWaits`; every test resets
  * the inbox and cancels its waiters.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import fastifyCookie from '@fastify/cookie';
 import { registerInboxRoutes } from '../../src/web/routes/inbox-routes.js';
@@ -138,6 +138,22 @@ describe('agent inbox routes', () => {
     it('keeps multi-line text as data', async () => {
       await post(RX, 'one\ntwo\n', TX);
       expect(data(await read(RX, RX)).messages[0].text).toBe('one\ntwo\n');
+    });
+
+    it('evaluates the opt-in wake port after storing, so an idle receiver is woken now', async () => {
+      const wake = vi.fn();
+      (h.ctx as unknown as { wakeInboxForSession?: (session: unknown) => void }).wakeInboxForSession = wake;
+      await post(RX, 'wake me', TX);
+      expect(wake).toHaveBeenCalledTimes(1);
+      expect((wake.mock.calls[0][0] as { id: string }).id).toBe(RX);
+    });
+
+    it('does not evaluate the wake port when the store refused the message', async () => {
+      const wake = vi.fn();
+      (h.ctx as unknown as { wakeInboxForSession?: (session: unknown) => void }).wakeInboxForSession = wake;
+      for (let i = 0; i < MAX_MESSAGES_PER_INBOX; i++) agentInbox.post(RX, null, String(i));
+      expect((await post(RX, 'one too many')).statusCode).toBe(409);
+      expect(wake).not.toHaveBeenCalled();
     });
 
     it('a full inbox is 409 CONFLICT with a clear message, and the oldest stays', async () => {

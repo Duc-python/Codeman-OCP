@@ -170,4 +170,24 @@ describe('inbox wake on the idle transition', () => {
     await expect(inboxWakeOf(serverWith(true, resumed)).maybeWake(SESSION)).resolves.toBe(false);
     expect(resumed.writeViaMux).not.toHaveBeenCalled();
   });
+
+  it('the inbox POST entry wakes an already-idle receiver without an idle transition', async () => {
+    const session = fakeSession();
+    agentInbox.post(SESSION, SENDER, 'brief');
+    const server = serverWith(true, session);
+
+    (server as unknown as { wakeInboxForSession(s: FakeSession): void }).wakeInboxForSession(session);
+    await vi.waitFor(() => expect(session.writeViaMux).toHaveBeenCalledTimes(1));
+  });
+
+  it('the inbox POST entry is a no-op when the setting is off', async () => {
+    const session = fakeSession();
+    agentInbox.post(SESSION, SENDER, 'brief');
+    const server = serverWith(false, session);
+
+    (server as unknown as { wakeInboxForSession(s: FakeSession): void }).wakeInboxForSession(session);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(session.writeViaMux).not.toHaveBeenCalled();
+    expect(session.write).not.toHaveBeenCalled();
+  });
 });
