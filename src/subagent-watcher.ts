@@ -39,6 +39,7 @@ import { PENDING_TOOL_CALL_TTL_MS, MAX_PENDING_TOOL_CALLS, MAX_TRACKED_AGENTS } 
 import { STALE_DATA_MAX_AGE_MS } from './config/server-timing.js';
 import { FILE_PEEK_BYTES } from './config/buffer-limits.js';
 import { CleanupManager, KeyedDebouncer } from './utils/index.js';
+import { scanTranscriptWithRust } from './utils/rust-core.js';
 
 // ========== Types ==========
 
@@ -865,6 +866,12 @@ export class SubagentWatcher extends EventEmitter {
   async getTranscript(agentId: string, limit?: number): Promise<SubagentTranscriptEntry[]> {
     const info = this.agentInfo.get(agentId);
     if (!info) return [];
+
+    // Opt-in sidecar (`CODEMAN_RUST_CORE=1`): one batch job for the whole file,
+    // with the last-N limit applied in Rust. Any failure returns null and the
+    // original JS path below runs unchanged.
+    const rustEntries = await scanTranscriptWithRust<SubagentTranscriptEntry>(info.filePath, limit);
+    if (rustEntries) return rustEntries;
 
     const entries: SubagentTranscriptEntry[] = [];
 
