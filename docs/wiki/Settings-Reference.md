@@ -168,6 +168,16 @@ the inbox remains passive and Codeman never types into a pane for it. Unlike the
 persistence switch above, this setting is about starting a turn, not about storage.
 See [Driving Codeman From An Agent](Driving-Codeman-From-An-Agent#the-codeman-agent-commands).
 
+**Auto-report finished turns to the parent** (under **Cross-session features**, synced,
+on by default for a session with a parent and off for one without) is the other half of
+the agent loop: when an agent-spawned session goes idle after a real turn, Codeman posts
+`[auto-report] <session name> finished a turn` and its last response (capped at 4 KiB) to
+the parent session's inbox, then evaluates the parent's inbox wake. The same response is
+never reported twice, keep-alive turns and empty responses are skipped, and a failed post
+is logged once and not retried for that response. A session without a parent never reads a
+transcript and never posts, so your own sessions are unchanged. An explicit off disables
+it for child sessions too.
+
 **Experimental agent coordination** (under **Cross-session features**, synced, off by
 default) turns on the `codeman agent inspect`, `stage` and `submit` commands: bounded,
 paged reads of another session's output, and typing a prompt into a local Codex composer

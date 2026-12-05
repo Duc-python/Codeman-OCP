@@ -875,6 +875,16 @@ session itself, at least five minutes have passed since its last wake, and the u
 count grew. Failed sends are logged once and recorded, so they are not retried on the
 next idle event. Off, nothing in the inbox ever reaches a pane.
 
+**Auto-report (parent sessions).** The synced setting `agentAutoReport` (default on for
+a session with a parent, off for one without; Settings → Cross-session features) posts a
+finished child turn into the parent's inbox from the same idle transition: `[auto-report]
+<session name> finished a turn`, a blank line, then the last response capped at 4 KiB.
+The same response is never posted twice, keep-alive turns and empty responses are
+skipped, and a failed post is logged once and not retried for that response. Like
+`POST …/inbox`, the report releases a parent parked on `GET …/inbox?wait` and then runs
+the parent's inbox wake, so an idle parent starts a turn and a busy parent's own idle
+transition covers it. A session without a parent never posts.
+
 ```bash
 # coordinator: leave a task for a worker
 curl -s -X POST "$API/api/v1/sessions/$WORKER/inbox" \

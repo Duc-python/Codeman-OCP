@@ -808,6 +808,9 @@
     'New sessions for this case land in this group': '此案例的新会话将放入此分组',
     'Could not save the default session group.': '无法保存默认会话分组。',
     'Remote auto-reconnect': '远程自动重连',
+    'Auto-report finished turns to the parent': '自动向父会话报告已完成的轮次',
+    "When an agent-spawned session (one with a parent) goes idle, posts a report headed [auto-report], the session name and finished a turn, followed by its last response (capped at 4 KiB), to the parent's inbox, then evaluates the parent's inbox wake. Keep-alive turns and empty responses are skipped, and the same response is never reported twice. On by default for child sessions; a session without a parent never reports.":
+      '当由智能体启动的会话（有父会话）进入空闲时，向父会话的收件箱投递一条报告：以 [auto-report]、会话名和 finished a turn 开头，后接其最后一条回复（上限 4 KiB），然后评估父会话的收件箱唤醒。保活轮次和空回复会被跳过，同一条回复不会重复报告。子会话默认开启；没有父会话的会话从不报告。',
     'Experimental agent coordination': '实验性智能体协作',
     "Lets agents read another session's output in bounded pages and type a prompt into a local Codex composer, then press Enter once after checking it is unchanged (the inspect, stage and submit commands). Experimental: the commands and their HTTP routes may change in any release. Off by default; while off those routes refuse every request.":
       '允许智能体分页读取另一个会话的输出（每页有上限），并把提示词输入本地 Codex 输入框，确认未被改动后只按一次 Enter（即 inspect、stage 和 submit 命令）。实验性功能：这些命令及其 HTTP 路由可能在任何版本中变化。默认关闭；关闭时这些路由拒绝所有请求。',

@@ -101,6 +101,12 @@ interface SessionListenerDeps {
    */
   keepWarmSchedule?(sessionId: string): void;
   /**
+   * Auto-report a finished child turn to the parent's inbox on a real idle
+   * transition. A session without a parent is a no-op; the server owns the
+   * setting, the response hash and the inbox write.
+   */
+  autoReport?(session: Session): void;
+  /**
    * Evaluate the opt-in inbox wake on a real idle transition. Default OFF is a
    * no-op; the server owns the setting, rate state and write.
    */
@@ -280,9 +286,13 @@ export function createSessionListeners(session: Session, deps: SessionListenerDe
       deps.broadcast(SseEvent.SessionIdle, { id: session.id, ...(session.keepAliveTurnActive && { keepAlive: true }) });
       deps.broadcastSessionStateDebounced(session.id);
       deps.keepWarmSchedule?.(session.id);
-      // Same transition, different consumer: an opted-in receiver with unread mail
-      // gets one prompt that starts the turn it would otherwise never take. Not on
-      // the PTY hot path, and the setting is OFF unless someone turned it on.
+      // Same transition, different consumer: an agent-spawned worker hands its last
+      // response to the parent automatically, then the parent's inbox wake decides
+      // whether that starts the parent's next turn. No-op without a parent.
+      deps.autoReport?.(session);
+      // And an opted-in receiver with unread mail gets one prompt that starts the
+      // turn it would otherwise never take. Not on the PTY hot path, and the
+      // setting is OFF unless someone turned it on.
       deps.inboxWake?.(session);
       const tracker = deps.getRunSummaryTracker(session.id);
       if (tracker) {

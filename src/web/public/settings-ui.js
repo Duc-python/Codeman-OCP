@@ -543,6 +543,9 @@ Object.assign(CodemanApp.prototype, {
     document.getElementById('appSettingsAgentInboxPersist').checked = settings.agentInboxPersistEnabled === true;
     // Wake idle agents for unread inbox mail: synced, default OFF.
     document.getElementById('appSettingsAgentInboxWake').checked = settings.agentInboxWake === true;
+    // Auto-report a finished child turn to its parent: synced, default ON for a child
+    // (only an explicit false disables it; a session without a parent never reports).
+    document.getElementById('appSettingsAgentAutoReport').checked = settings.agentAutoReport !== false;
     // Experimental agent coordination (inspect/stage/submit routes): synced, default OFF.
     document.getElementById('appSettingsAgentCoordination').checked = settings.agentCoordinationEnabled === true;
     // Custom Model Endpoint Profiles: synced, default OFF. The toggle governs both
@@ -3170,6 +3173,7 @@ Object.assign(CodemanApp.prototype, {
       ...this._configBackupRetentionPayload(_prev),
       agentInboxPersistEnabled: document.getElementById('appSettingsAgentInboxPersist').checked,
       agentInboxWake: document.getElementById('appSettingsAgentInboxWake').checked,
+      agentAutoReport: document.getElementById('appSettingsAgentAutoReport').checked,
       agentCoordinationEnabled: document.getElementById('appSettingsAgentCoordination').checked,
       readMyMindEnabled: document.getElementById('appSettingsReadMyMind').checked,
       ultracodeFloatingWindows: document.getElementById('appSettingsUltracodeFloatingWindows').checked,

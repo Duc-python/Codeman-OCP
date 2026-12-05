@@ -2359,6 +2359,13 @@
                     </div>
                     <label class="switch switch-sm"><input type="checkbox" id="appSettingsAgentInboxWake"><span class="slider"></span></label>
                   </div>
+                  <div class="set-row" data-search="agent auto report parent finished turn idle codeman agent post">
+                    <div class="set-row-text">
+                      <span class="set-row-label">Auto-report finished turns to the parent</span>
+                      <span class="set-row-desc">When an agent-spawned session (one with a parent) goes idle, posts a report headed [auto-report], the session name and finished a turn, followed by its last response (capped at 4 KiB), to the parent's inbox, then evaluates the parent's inbox wake. Keep-alive turns and empty responses are skipped, and the same response is never reported twice. On by default for child sessions; a session without a parent never reports.</span>
+                    </div>
+                    <label class="switch switch-sm"><input type="checkbox" id="appSettingsAgentAutoReport"><span class="slider"></span></label>
+                  </div>
                   <div class="set-row" data-search="experimental agent coordination inspect stage submit codeman agent guarded input">
                     <div class="set-row-text">
                       <span class="set-row-label">Experimental agent coordination</span>
