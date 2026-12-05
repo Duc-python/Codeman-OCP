@@ -2213,6 +2213,11 @@ export class TmuxManager extends EventEmitter implements TerminalMultiplexer {
   readonly backend = 'tmux' as const;
   private sessions: Map<string, MuxSession> = new Map();
   private readonly tmuxSocket = resolveConfiguredTmuxSocket();
+  /**
+   * In-flight `capturePaneTextAsync` calls, keyed by pane target + style flag.
+   * At most one tmux child per key; concurrent callers share the promise.
+   */
+  private paneTextCaptures = new Map<string, Promise<string | null>>();
   private statsInterval: NodeJS.Timeout | null = null;
   private mouseSyncInterval: NodeJS.Timeout | null = null;
   /** Track last-known pane count per session to avoid unnecessary tmux set-option calls */
@@ -4766,6 +4771,61 @@ export class TmuxManager extends EventEmitter implements TerminalMultiplexer {
     }
   }
 
+  /**
+   * Asynchronous twin of {@link capturePaneText}, for timer and request paths.
+   *
+   * `capturePaneText()` forks tmux with `execSync`, so every call parks the whole
+   * Node event loop for the life of the child (3-5 ms idle, worse on /mnt/d or a
+   * loaded box). This runs the same `capture-pane -p [-e] -t <pane>` through
+   * `execFile` and returns a promise, so the loop keeps serving input and
+   * WebSocket writes while tmux answers.
+   *
+   * Concurrent callers for the SAME pane and the SAME flags share one child
+   * process: the probe, the blocked-screen recheck and a web snapshot that land
+   * together cost one capture, not three. Different flags cannot share because
+   * `-e` changes the bytes; those are keyed separately. The entry is removed as
+   * soon as the child settles, so the next request captures fresh screen state.
+   *
+   * Never rejects: a dead/renamed pane, a timeout or a spawn failure resolves
+   * `null`, exactly like the synchronous method's catch.
+   *
+   * @returns the visible frame as `\n`-separated text, or null when unreadable
+   */
+  capturePaneTextAsync(muxName: string, paneTarget?: string, opts?: { styles?: boolean }): Promise<string | null> {
+    const target = resolveTmuxPaneTarget(muxName, paneTarget);
+    const runner = this.captureTextAsyncRunner();
+    if (!target || !runner) return Promise.resolve(null);
+
+    const styles = opts?.styles === true;
+    // Flags are part of the identity: `-e` output is not interchangeable with
+    // plain text. The hot-path callers all ask for plain text and coalesce.
+    const key = `${target}\u0000${styles ? 'e' : 'p'}`;
+    const inFlight = this.paneTextCaptures.get(key);
+    if (inFlight) return inFlight;
+
+    const args = ['-L', this.tmuxSocket, 'capture-pane', '-p', ...(styles ? ['-e'] : []), '-t', target];
+    // `execFile` (argv, no shell) is deliberate: pane names and targets are
+    // validated, so there is nothing left for a shell to interpret, and it keeps
+    // the spawn path off `sh -c` like capturePaneText's escaped command string.
+    let pending: Promise<string | null>;
+    try {
+      pending = runner('tmux', args, { encoding: 'utf8', timeout: EXEC_TIMEOUT_MS }).then(
+        (stdout) => stdout,
+        () => null
+      );
+    } catch {
+      // A runner that cannot even spawn is unreadable, not an exception callers
+      // would have to handle: this method promises to never throw.
+      return Promise.resolve(null);
+    }
+    this.paneTextCaptures.set(key, pending);
+    void pending.finally(() => {
+      // Only drop our own entry: a later capture may already have replaced it.
+      if (this.paneTextCaptures.get(key) === pending) this.paneTextCaptures.delete(key);
+    });
+    return pending;
+  }
+
   capturePaneBuffer(muxName: string, paneTarget?: string, opts?: PaneCaptureOptions): string | null {
     const exec = this.captureRunner();
     if (!exec) return '';
@@ -4913,6 +4973,24 @@ export class TmuxManager extends EventEmitter implements TerminalMultiplexer {
     | null {
     if (IS_TEST_MODE) return null;
     return (cmd, opts) => execSync(cmd, opts);
+  }
+
+  /**
+   * How {@link capturePaneTextAsync} runs tmux, or null where it must not (vitest).
+   * Split out like {@link captureRunner} so a test subclass can count calls and
+   * resolve them one at a time to exercise coalescing.
+   */
+  protected captureTextAsyncRunner():
+    | ((file: string, args: string[], opts: { encoding: 'utf8'; timeout: number }) => Promise<string | null>)
+    | null {
+    if (IS_TEST_MODE) return null;
+    return (file, args, opts) =>
+      new Promise((resolve, reject) => {
+        execFile(file, args, opts, (error, stdout) => {
+          if (error) reject(error);
+          else resolve(stdout);
+        });
+      });
   }
 
   /**

@@ -647,6 +647,16 @@ export class Session extends EventEmitter {
   private _lastPaneProbeWorking: boolean | null = null; // Its last verdict (null = could not read)
   private _lastPaneProbeTrustDialog = false; // Same capture showed the workspace-trust dialog (see _confirmIdle)
   /**
+   * The async pane capture currently feeding `_lastPaneProbeWorking`. Callers that
+   * need a verdict for a TRANSITION (not just the last known one) can wait on it;
+   * see `_confirmIdle()` and `_detectInteractiveActivity()`.
+   */
+  private _paneProbeInFlight: Promise<boolean | null> | null = null;
+  /** Bumped when the pane is reset, so a capture from the previous pane cannot land on this one. */
+  private _paneProbeEpoch = 0;
+  /** True while an async trust-dialog screen read is outstanding (startup only). */
+  private _trustDialogScanInFlight = false;
+  /**
    * Background work the pane's own footer reports, e.g. `1 monitor`; null for none.
    *
    * Cached BESIDE `_lastPaneProbeWorking` and refreshed only by a capture that really
@@ -4170,10 +4180,37 @@ export class Session extends EventEmitter {
     this._lastTrustDialogScanAt = now;
 
     // Prefer the pane; fall back to the buffer tail on a direct-PTY session,
-    // where there is no screen to read.
+    // where there is no screen to read. The pane read is async on a real
+    // mux: this scan runs during startup while the whole server is also
+    // serving the new tab, and capturePaneText's execSync parked all of it.
+    const mux = this._mux;
+    const muxSession = this._muxSession;
+    if (mux && muxSession && typeof mux.capturePaneTextAsync === 'function') {
+      if (this._trustDialogScanInFlight) return;
+      this._trustDialogScanInFlight = true;
+      const epoch = this._paneProbeEpoch;
+      void mux.capturePaneTextAsync(muxSession.muxName).then(
+        (captured) => {
+          this._trustDialogScanInFlight = false;
+          if (this._isStopped || epoch !== this._paneProbeEpoch) return;
+          this._handleTrustDialogScreen(captured ?? this._terminalBuffer.value.slice(-TRUST_DIALOG_SCAN_BYTES));
+        },
+        () => {
+          // capturePaneTextAsync never rejects; keep the flag honest if a fake does.
+          this._trustDialogScanInFlight = false;
+        }
+      );
+      return;
+    }
+
     const screen =
-      (this._mux && this._muxSession ? this._mux.capturePaneText?.(this._muxSession.muxName) : null) ??
+      (mux && muxSession ? mux.capturePaneText?.(muxSession.muxName) : null) ??
       this._terminalBuffer.value.slice(-TRUST_DIALOG_SCAN_BYTES);
+    this._handleTrustDialogScreen(screen);
+  }
+
+  /** Act on one trust-dialog screen read, whether it came from tmux or the buffer tail. */
+  private _handleTrustDialogScreen(screen: string): void {
     if (!isTrustDialogScreen(screen)) return;
 
     // Null means the frame does not say which option is highlighted. Waiting for
@@ -4256,8 +4293,22 @@ export class Session extends EventEmitter {
       // also produces a steady stream of repaints. The screen settles it, and only
       // an explicit "no working line" vetoes; a probe that cannot read the pane
       // (null) leaves the streak in charge.
-      if (!this._isWorking && isSustainedActivity(this._activityStreak) && this._probePaneWorking() !== false) {
-        this._markWorking();
+      if (!this._isWorking && isSustainedActivity(this._activityStreak)) {
+        const verdict = this._probePaneWorking();
+        if (this._paneProbeInFlight) {
+          // The cached verdict can be stale (either direction) while the capture that
+          // will settle it is still running. Wait for it rather than let the streak
+          // decide: typing must not become "working" a moment before the screen vetoes
+          // it, and a turn that resumed must not be vetoed by an old "not working".
+          const pending = this._paneProbeInFlight;
+          void pending.then((working) => {
+            if (this._isStopped || working === false) return;
+            this._markWorking();
+          });
+        } else if (verdict !== false) {
+          // true, or null for a pane that cannot be read: the streak stands.
+          this._markWorking();
+        }
       }
     }
   }
@@ -4284,7 +4335,48 @@ export class Session extends EventEmitter {
     const now = Date.now();
     if (now - this._lastPaneProbeAt < PANE_PROBE_MIN_INTERVAL_MS) return this._lastPaneProbeWorking;
     this._lastPaneProbeAt = now;
-    const text = this._mux.capturePaneText?.(this._muxSession.muxName) ?? null;
+
+    const mux = this._mux;
+    const muxName = this._muxSession.muxName;
+    if (typeof mux.capturePaneTextAsync === 'function') {
+      // Return the last verdict NOW and refresh behind the caller. A transition
+      // that cannot wait on stale/null state chains off `_paneProbeInFlight` (see
+      // `_confirmIdle` and `_detectInteractiveActivity`), so status detection sees
+      // the same capture the synchronous path used to take.
+      if (!this._paneProbeInFlight) this._kickPaneProbeRefresh(mux, muxName, now);
+      return this._lastPaneProbeWorking;
+    }
+
+    // A mux without the async capture (tests, in-process fakes) keeps the old
+    // synchronous behaviour: there is no event-loop-blocking child to avoid.
+    const text = mux.capturePaneText?.(muxName) ?? null;
+    return this._applyPaneProbe(text, now);
+  }
+
+  /**
+   * Start the async screen read behind {@link _probePaneWorking}. One at a time; the
+   * result is dropped when the session stopped or its pane was reset underneath it.
+   */
+  private _kickPaneProbeRefresh(mux: TerminalMultiplexer, muxName: string, startedAt: number): void {
+    const epoch = this._paneProbeEpoch;
+    const run = (async (): Promise<boolean | null> => {
+      const text = await mux.capturePaneTextAsync!(muxName);
+      if (this._isStopped || epoch !== this._paneProbeEpoch) return this._lastPaneProbeWorking;
+      return this._applyPaneProbe(text, startedAt);
+    })()
+      .catch(() => null)
+      .finally(() => {
+        if (this._paneProbeInFlight === run) this._paneProbeInFlight = null;
+      });
+    this._paneProbeInFlight = run;
+  }
+
+  /**
+   * Apply one capture to every piece of state that used to be read synchronously by
+   * the probe: blocked dialog, working line, trust dialog, watching chip and model.
+   * Split out so the sync and async callers run literally the same logic.
+   */
+  private _applyPaneProbe(text: string | null, startedAt: number): boolean | null {
     // A dialog the CLI is blocked on is not work, whatever else is on screen: codex's
     // question dialog carries `esc to interrupt` in its own key hints, which is codex's
     // working line, so without this a session waiting on the user's answer read as busy.
@@ -4304,7 +4396,7 @@ export class Session extends EventEmitter {
       if (
         trustDialog &&
         !this._lastPaneProbeTrustDialog &&
-        now - this._interactiveStartedAt <= TRUST_DIALOG_WINDOW_MS
+        startedAt - this._interactiveStartedAt <= TRUST_DIALOG_WINDOW_MS
       ) {
         console.log(`[Session] Holding idle while the workspace trust dialog is on screen: ${this.id}`);
       }
@@ -4571,15 +4663,24 @@ export class Session extends EventEmitter {
     if (this._blockedRecheckTimer) clearTimeout(this._blockedRecheckTimer);
     this._blockedRecheckTimer = setTimeout(() => {
       this._blockedRecheckTimer = null;
+      const mux = this._mux;
       // No pane left to read (detached): nothing can change until a re-attach, whose
       // `_resetBuffers()` clears the state and whose repaint reads the screen afresh.
-      if (this._isStopped || !this._screenBlocked || !this._mux?.capturePaneText || !this._muxSession) return;
+      if (
+        this._isStopped ||
+        !this._screenBlocked ||
+        !mux ||
+        !this._muxSession ||
+        (!mux.capturePaneText && !mux.capturePaneTextAsync)
+      ) {
+        return;
+      }
       // A dialog leaves the screen only through a repaint, and tmux sends every repaint
       // to this client as PTY output (`_markActivity`). So while the last reading saw
       // the dialog and nothing has been drawn since, it is still up: skip the capture
-      // (synchronous, see BLOCKED_QUIET_RECHECK_MS) and look again next interval. Never
-      // once a reading has missed it: the confirming read must happen on a quiet pane
-      // too, or the clear would wait for output that may never come.
+      // and look again next interval. Never once a reading has missed it: the confirming
+      // read must happen on a quiet pane too, or the clear would wait for output that
+      // may never come.
       if (
         this._blockedGoneReads === 0 &&
         this._lastActivityAt < this._blockedSeenAt &&
@@ -4588,7 +4689,37 @@ export class Session extends EventEmitter {
         this._armBlockedRecheck();
         return;
       }
-      const text = this._mux.capturePaneText(this._muxSession.muxName) ?? null;
+      // The working probe's in-flight capture covers this reading too: its
+      // `_applyPaneProbe` calls `_noteBlockedReading`, so applying the shared result
+      // here as well would advance `_blockedGoneReads` twice for one physical read.
+      if (this._paneProbeInFlight) {
+        this._armBlockedRecheck();
+        return;
+      }
+      const muxName = this._muxSession.muxName;
+      if (typeof mux.capturePaneTextAsync === 'function') {
+        const epoch = this._paneProbeEpoch;
+        void mux.capturePaneTextAsync(muxName).then(
+          (text) => {
+            // A reset (pane restart/attach) can land while the child runs; its reading
+            // belongs to the previous screen.
+            if (this._isStopped || !this._screenBlocked || epoch !== this._paneProbeEpoch) return;
+            // Unreadable this time: keep the state, keep looking (_noteBlockedReading ignores a null).
+            if (text === null) {
+              this._armBlockedRecheck();
+              return;
+            }
+            this._noteBlockedReading(this._paneShowsBlocked(text), text);
+          },
+          () => {
+            if (!this._isStopped && this._screenBlocked && epoch === this._paneProbeEpoch) {
+              this._armBlockedRecheck();
+            }
+          }
+        );
+        return;
+      }
+      const text = mux.capturePaneText!(muxName) ?? null;
       // Unreadable this time: keep the state, keep looking (_noteBlockedReading ignores a null).
       if (text === null) {
         this._armBlockedRecheck();
@@ -4666,9 +4797,42 @@ export class Session extends EventEmitter {
     }
     // Quiet is necessary but NOT sufficient: a turn can go silent mid-tool-call.
     // Ask the screen before concluding, and keep asking on a slow cadence.
-    if (this._probePaneWorking() === true) {
+    const verdict = this._probePaneWorking();
+    if (verdict === true && !this._paneProbeInFlight) {
+      // A mux without async capture already took this reading synchronously.
       this._markWorking();
       this.activityTimeout = setTimeout(() => this._confirmIdle(), PANE_PROBE_RECHECK_MS);
+      return;
+    }
+    if (this._paneProbeInFlight) {
+      // The async read that settles this question is still running (or the cached
+      // verdict is from the previous screen). Do not conclude idle on a guess: wait
+      // for the capture, then take the same branches the synchronous probe did.
+      const pending = this._paneProbeInFlight;
+      void pending.then(
+        (working) => {
+          if (this._isStopped || !this._awaitingIdleConfirmation) return;
+          if (working === true) {
+            this._markWorking();
+            this.activityTimeout = setTimeout(() => this._confirmIdle(), PANE_PROBE_RECHECK_MS);
+            return;
+          }
+          this._finishIdleConfirmation();
+        },
+        () => {
+          if (this._isStopped || !this._awaitingIdleConfirmation) return;
+          this._finishIdleConfirmation();
+        }
+      );
+      return; // stays _awaitingIdleConfirmation while the capture is in flight
+    }
+    this._finishIdleConfirmation();
+  }
+
+  /** The trust-dialog / idle decision once the pane read has answered (or cannot). */
+  private _finishIdleConfirmation(): void {
+    if (this._isStopped) {
+      this._awaitingIdleConfirmation = false;
       return;
     }
     // ⚠️ The workspace-trust dialog is not a composer, although its `❯` (on "No, exit")
@@ -5173,6 +5337,10 @@ export class Session extends EventEmitter {
 
   private _resetBuffers(): void {
     this._status = 'busy';
+    // Drop any read of the previous pane still in flight: it must not land on the
+    // fresh pane's state (the epoch guard in every async reader checks this).
+    this._paneProbeEpoch++;
+    this._paneProbeInFlight = null;
     this._terminalBuffer.clear();
     this._textOutput.clear();
     this._errorBuffer = '';
@@ -5983,7 +6151,8 @@ export class Session extends EventEmitter {
       capture: () =>
         this._isStopped || !this._mux || !this._muxSession
           ? null
-          : this._mux.capturePaneText?.(this._muxSession.muxName),
+          : (this._mux.capturePaneTextAsync?.(this._muxSession.muxName) ??
+            this._mux.capturePaneText?.(this._muxSession.muxName)),
       sendEnter: () => {
         // A retry Enter is never held behind a guarded submit: once that submit's
         // Enter went out, a re-press would submit whatever is on the composer next.
