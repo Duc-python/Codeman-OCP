@@ -585,6 +585,7 @@ export class WebServer extends EventEmitter {
       return {
         parentSessionId: session.parentSessionId,
         name: session.name,
+        hasCompletedTurn: session.hasCompletedTurn,
         keepAliveTurn: session.keepAliveTurnActive,
       };
     },

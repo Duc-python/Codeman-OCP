@@ -18,6 +18,9 @@
  * Rules, all decided by the pure {@link shouldAutoReport}:
  * - a session with no parent is a hard no-op (no setting read, no transcript read,
  *   no store write), which is what keeps the user's own sessions byte-identical;
+ * - the session must have completed a real turn (`Session.hasCompletedTurn`, set only
+ *   by `_concludeIdle(turnEnded: true)`): a pane that only became ready at launch is
+ *   not a result, even when the response reader returns startup TUI chrome;
  * - an explicit `agentAutoReport: false` disables it, even for a child;
  * - a keep-alive/keep-warm turn is not a result and is never reported;
  * - an empty response is never reported;
@@ -50,6 +53,11 @@ export interface AutoReportFacts {
   sessionId: string;
   /** The session it reports to (`Session.parentSessionId`). */
   parentSessionId?: string | null;
+  /**
+   * `Session.hasCompletedTurn`: false on the launch "pane ready" idle, true only after
+   * a real turn ended. Missing/false never reports.
+   */
+  hasCompletedTurn: boolean;
   /** The idle transition belongs to Codeman's own keep-alive/keep-warm turn. */
   keepAliveTurn: boolean;
   /** The reader's last assistant response; may be empty. */
@@ -68,14 +76,16 @@ export function hashAutoReportResponse(response: string): string {
  *
  * 1. the effective setting must be ON (absent defaults to ON for a child);
  * 2. the session must have a parent, and it must not be itself;
- * 3. the turn must not be a keep-alive/keep-warm turn;
- * 4. the response must not be empty/whitespace;
- * 5. its hash must differ from the last reported one.
+ * 3. a real turn must have completed (the launch "pane ready" idle is not one);
+ * 4. the turn must not be a keep-alive/keep-warm turn;
+ * 5. the response must not be empty/whitespace;
+ * 6. its hash must differ from the last reported one.
  */
 export function shouldAutoReport(facts: AutoReportFacts): boolean {
   if (facts.setting === false) return false;
   const parent = facts.parentSessionId ?? null;
   if (!parent || parent === facts.sessionId) return false;
+  if (facts.hasCompletedTurn !== true) return false;
   if (facts.keepAliveTurn) return false;
   if (facts.response.trim().length === 0) return false;
   return hashAutoReportResponse(facts.response) !== facts.lastReportedHash;
@@ -107,6 +117,8 @@ export interface AutoReportSession {
   parentSessionId?: string;
   /** `Session.name`, used in the report header. */
   name: string;
+  /** `Session.hasCompletedTurn`: false on the launch "pane ready" idle. */
+  hasCompletedTurn: boolean;
   /** `Session.keepAliveTurnActive` at the idle transition. */
   keepAliveTurn: boolean;
 }
@@ -168,6 +180,10 @@ export class AutoReportService {
     // read, no transcript read, no inbox write.
     if (!info?.parentSessionId || info.parentSessionId === sessionId) return false;
 
+    // The launch "pane ready" idle: never report it, even if the reader would hand
+    // back startup TUI chrome. Checked before any settings or transcript read.
+    if (info.hasCompletedTurn !== true) return false;
+
     const setting = await this.ports.setting();
     if (setting === false) return false;
     if (info.keepAliveTurn) return false;
@@ -192,6 +208,7 @@ export class AutoReportService {
         setting,
         sessionId,
         parentSessionId: info.parentSessionId,
+        hasCompletedTurn: info.hasCompletedTurn,
         keepAliveTurn: info.keepAliveTurn,
         response,
         lastReportedHash,

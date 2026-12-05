@@ -640,6 +640,8 @@ export class Session extends EventEmitter {
   private _promptResolved: boolean = false; // Guard against race conditions in runPrompt
   private _isWorking: boolean = false;
   private _lastPromptTime: number = 0;
+  /** True once a real turn has ended (see `hasCompletedTurn`); in-memory only. */
+  private _hasCompletedTurn = false;
   private activityTimeout: NodeJS.Timeout | null = null;
   private _awaitingIdleConfirmation: boolean = false; // Prevents timeout reset during idle detection
   private _activityStreak: ActivityStreak | null = null; // Unbroken run of PTY repaints (working detection)
@@ -1960,6 +1962,16 @@ export class Session extends EventEmitter {
    */
   get keepAliveTurnActive(): boolean {
     return Date.now() < this._keepAliveTurnUntil;
+  }
+
+  /**
+   * True once `_concludeIdle(turnEnded: true)` has run — a real turn just finished.
+   * A pane that merely became ready at launch is not a turn, which is what keeps
+   * auto-report from posting startup TUI chrome. In-memory only: a restart starts
+   * false, so a restored session reports again only after its next completed turn.
+   */
+  get hasCompletedTurn(): boolean {
+    return this._hasCompletedTurn;
   }
 
   beginKeepAliveTurn(windowMs: number): void {
@@ -4871,7 +4883,10 @@ export class Session extends EventEmitter {
     this._lastPromptTime = Date.now();
     // Only a finished turn proves omp has written its session file; a pane that is
     // merely ready has nothing to resolve yet and could claim a neighbour's file.
-    if (turnEnded) this._maybeCaptureOmpSessionId();
+    if (turnEnded) {
+      this._hasCompletedTurn = true;
+      this._maybeCaptureOmpSessionId();
+    }
     this.emit('idle');
     // A quota wall is often painted while the turn is still "working"; only act
     // once the pane has actually settled, or the respawn would race the TUI.
