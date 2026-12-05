@@ -23,10 +23,13 @@ Measured on the JS fallback (`CODEMAN_RUST_CORE=0`):
 | after          | **24.49 ms** | **30.64 ms** |  20 |
 | change         |  **−44.3 %** |  **−38.9 %** |     |
 
-A 30-run confirmation measured 23.03 ms / 27.34 ms. With a staged Rust binary
-(the deployed auto-enable path) the route stays on Rust: 10.85 ms before and
-11.19 ms after, both dominated by the per-request sidecar spawn, so the JS change
-does not touch it.
+A 30-run confirmation measured 23.03 ms / 27.34 ms. On a real 1,830-file
+worktree (this branch, query `rust-core`), the same walk went from 22.64 ms /
+28.80 ms to 14.38 ms / 21.10 ms in 20 runs (−36.5 % / −26.7 %); a second
+after-run measured 12.09 ms / 14.83 ms. With a staged Rust binary (the deployed
+auto-enable path) the route stays on Rust: 10.85 ms before and 11.19 ms after,
+both dominated by the per-request sidecar spawn, so the JS change does not touch
+it.
 
 ## Method
 
@@ -48,12 +51,15 @@ N samples, warmups excluded, with the full response body read:
 Fixture: 120 folders / 2,400 files, a 4 MiB / 2,065-line Claude JSONL
 transcript, 10 real `Session` instances. The transcript reader is warmed once
 before measuring, then one line is appended per sample so each read is
-incremental like a live turn.
+incremental like a live turn. `--files-root <dir> --files-query <q>` swaps the
+synthetic search tree for a real checkout; the default stays hermetic.
 
 ```bash
 npm run build
 node scripts/bench/hotspots.mjs --runs 20
 node scripts/bench/hotspots.mjs --runs 20 --rust off          # JS fallback
+node scripts/bench/hotspots.mjs --runs 20 --case files-search \
+  --rust off --files-root . --files-query rust-core
 node scripts/bench/hotspots.mjs --runs 20 --case files-search \
   --rust off --profile files-search --profile-out /tmp/files.cpuprofile
 node scripts/bench/profile-top.mjs /tmp/files.cpuprofile --top 25
@@ -204,11 +210,12 @@ Other operations were small enough not to justify risk: `status` 4.1 ms,
   Names from `readdir()` cannot contain a separator; the carried prefix uses the
   platform `sep`, and the live/outside-worktree tests cover `walkRoot` differing
   from `workingDir`. The outside-worktree mode keeps absolute paths.
-- The fixture is 2,400 files in `/tmp`; a real repository has more directories
-  and slower I/O. The win is syscall-count-sensitive, so it should grow with
-  folder count, but this should be re-run on a real worktree before wider
-  rollout. `--files-root`/real-repo support is intentionally not added yet: the
-  harness must stay hermetic.
+- The synthetic fixture is 2,400 files and the real-tree confirmation is 1,830
+  files, both on `/tmp` (overlay). The win is syscall-count-sensitive, so it
+  should grow with folder count, but a repository on 9p/NFS or a slower disk can
+  weight the remaining `readdir` differently. Re-run with
+  `--files-root <checkout>` on the target filesystem before a wider rollout; the
+  default fixture stays hermetic.
 
 ## Verification
 
