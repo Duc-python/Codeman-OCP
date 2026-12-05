@@ -1083,7 +1083,7 @@ Filters keep whole user/assistant turns (`--topic` is a literal, case-insensitiv
 claude mcp add codeman -e CODEMAN_API_URL=https://127.0.0.1:3000 -- codeman mcp
 
 # OpenCode (writes the global config OpenCode reads)
-opencode mcp add codeman --global --env CODEMAN_API_URL=http://127.0.0.1:3000 -- codeman mcp
+opencode mcp add codeman --global --env CODEMAN_API_URL=http://127.0.0.1:3000 -- codeman mcp --allow-any-session
 ```
 
 ```json
