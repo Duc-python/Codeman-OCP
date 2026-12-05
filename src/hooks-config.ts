@@ -35,7 +35,8 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import type { HookEventType } from './types.js';
-import type { AgentSkillDir, CliCapabilities } from './config/cli-registry/types.js';
+import type { AgentSkillDir } from './config/cli-registry/types.js';
+import { agentSkillDirFor, CLAUDE_AGENT_SKILL_DIR } from './config/agent-skill-paths.js';
 import { HOOK_TIMEOUT_SECONDS } from './config/auth-config.js';
 import { dataPath } from './config/instance.js';
 import { readJsonConfig, SETTINGS_PATH } from './web/route-helpers.js';
@@ -1800,27 +1801,10 @@ export async function applyApprovalHookFile(workspace: string, fileName: string)
 }
 
 /**
- * Claude Code's project skills directory, and the meaning `agentSkillInjection: true`
- * had before `capabilities.agentSkillDir` existed.
+ * Agent-skill path arithmetic lives in `config/agent-skill-paths.ts` (the CLI needs
+ * it before this module's settings/hook graph), re-exported here for existing imports.
  */
-export const CLAUDE_AGENT_SKILL_DIR: AgentSkillDir = '.claude/skills';
-
-/**
- * The workspace-relative skills directory this CLI scans, i.e. where its sessions get
- * the skill, or `null` when they get none. Pure registry data, so no call site
- * branches on a CLI id.
- */
-export function agentSkillDir(
-  capabilities: Pick<CliCapabilities, 'agentSkillInjection' | 'agentSkillDir'> | undefined
-): AgentSkillDir | null {
-  if (!capabilities?.agentSkillInjection) return null;
-  return capabilities.agentSkillDir ?? CLAUDE_AGENT_SKILL_DIR;
-}
-
-/** `<casePath>/<dir>/codeman`, the directory the skill's SKILL.md lives in. */
-export function agentSkillDirFor(casePath: string, dir: AgentSkillDir): string {
-  return join(casePath, dir, 'codeman');
-}
+export { agentSkillDir, agentSkillDirFor, CLAUDE_AGENT_SKILL_DIR } from './config/agent-skill-paths.js';
 
 /**
  * Add or remove the Codeman agent skill in `<case>/<dir>/codeman`, where `dir` is the
