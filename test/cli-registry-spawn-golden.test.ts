@@ -137,9 +137,9 @@ describe('opencode', () => {
   });
 
   it('reads its resume id through the legacy `continueSession` alias', () => {
-    expect(oc({ model: 'anthropic/claude', continueSession: 'ses_9' })).toBe(
-      'opencode --model anthropic/claude --session ses_9'
-    );
+    // OpenCode 2.4.4's TUI has no --model flag; the model stays on the legacy
+    // config object for display but is never emitted into the spawn command.
+    expect(oc({ model: 'anthropic/claude', continueSession: 'ses_9' })).toBe('opencode --session ses_9');
   });
 
   it('only forks an existing session', () => {
@@ -327,7 +327,8 @@ describe('grok', () => {
 });
 
 describe('jcode', () => {
-  const jc = (jcodeConfig?: SpawnBridgeOptions['jcodeConfig']) => render({ mode: 'jcode', sessionId: SID, jcodeConfig });
+  const jc = (jcodeConfig?: SpawnBridgeOptions['jcodeConfig']) =>
+    render({ mode: 'jcode', sessionId: SID, jcodeConfig });
 
   it('spawns bare by default: no bypass flag exists to send', () => {
     expect(jc()).toBe('jcode');

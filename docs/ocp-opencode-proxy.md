@@ -7,9 +7,11 @@ Codeman's settings plus OCP's own JSON commands.
 ## What it does
 
 - **One proxy per session.** A local OpenCode launch resolves a proxy KEY (`host:port`) with
-  `ocp pick --json` and starts `ocp tui --proxy <key> --session ses_<codeman-id> --model <model>`.
+  `ocp pick --json` and starts `ocp tui --proxy <key> --session ses_<codeman-id>`.
   OCP resolves the credential-bearing URL from its own `0600` proxy file and runs
-  `opencode --standalone`; Codeman never sees the URL.
+  `opencode --standalone`; Codeman never sees the URL. OpenCode 2.4.4's TUI has no
+  `--model` flag (only `opencode run` does), so the model is chosen in OpenCode's own
+  config/UI rather than passed on the TUI command line.
 - **Deterministic conversation id.** Every OpenCode session uses `ses_<codeman-session-id>`.
   A respawn (rotation, restart, crash recovery) resumes the same conversation instead of
   OpenCode's shared "most recent session" cursor.
@@ -56,7 +58,7 @@ All keys are in `settings.json` and on **Settings → OpenCode via OCP** (synced
 ## Requirements
 
 - OCP **1.1.0+**: `ocp pick --json`, `ocp report --json`, `ocp status --json --all`, and
-  `ocp tui --proxy/--session/--model/--`. Install with `npm i -g oc-quota@latest`.
+  `ocp tui --proxy/--session/--`. Install with `npm i -g oc-quota@latest`.
 - Node 22+ for OCP (`process.execve` is used on Linux so `ocp tui` is replaced by OpenCode
   in the tmux pane, with no orphaned wrapper process).
 - OCP itself must pass `ocp doctor`, and the pool must have at least one ready proxy

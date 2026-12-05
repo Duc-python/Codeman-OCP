@@ -514,6 +514,9 @@ const OPENCODE: CliEntry = {
   },
   launch: {
     params: {
+      // OpenCode 2.4.4's TUI accepts no `--model` flag; the model is chosen in
+      // its own config/UI. Kept on the legacy config object for display, but no
+      // launch variant emits it.
       model: { type: 'token', pattern: 'model' },
       resumeId: { type: 'token', pattern: 'id' },
       forkSession: { type: 'bool' },
@@ -536,7 +539,6 @@ const OPENCODE: CliEntry = {
           { lit: 'tui' },
           { flag: '--proxy', valueFrom: 'proxyKey', when: { param: 'proxyKey', state: 'set' } },
           { flag: '--session', valueFrom: 'resumeId', when: { param: 'resumeId', state: 'set' } },
-          { flag: '--model', valueFrom: 'model', when: { param: 'model', state: 'set' } },
         ],
       },
       {
@@ -544,7 +546,6 @@ const OPENCODE: CliEntry = {
         when: { not: { param: 'launcher', is: 'ocp' } },
         args: [
           { lit: 'opencode' },
-          { flag: '--model', valueFrom: 'model', when: { param: 'model', state: 'set' } },
           { flag: '--session', valueFrom: 'resumeId', when: { param: 'resumeId', state: 'set' } },
           {
             flag: '--fork',
