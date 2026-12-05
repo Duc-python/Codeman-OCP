@@ -32,6 +32,15 @@ Codeman's settings plus OCP's own JSON commands.
   shows `exhausted`, records the earliest cooldown end, and schedules one retry after it.
   Rotations are capped per session (`ocpMaxRotations` per 15 minutes).
 
+> **Quota scope.** OpenCode may key its daily free allowance to the OpenCode
+> identity/database rather than the proxy IP. Measured on 2026-12-05: a TUI
+> session using the main OpenCode DB hit `You've used today's free messages` on
+> three different proxies, while `ocp probe` with its own temporary DB/config
+> returned `ok` on the same pool. In that setup a new proxy does not reset the
+> allowance; rotation still recovers from proxy-level 429/dead failures. To get
+> a fresh allowance, give each pool its own OpenCode identity/DB (which trades
+> away conversation continuity unless sessions are exported/imported).
+
 ## Settings
 
 All keys are in `settings.json` and on **Settings → OpenCode via OCP** (synced):
