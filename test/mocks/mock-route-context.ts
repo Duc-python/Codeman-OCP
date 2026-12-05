@@ -65,6 +65,10 @@ export function createMockRouteContext(options?: {
     },
     cleanupSession: vi.fn(async () => {}),
     forgetEditHistory: vi.fn(),
+    // The inbox route fires this after a post when the receiver is idle. It is optional
+    // on SessionPort, but the real route context always binds it, so the shared mock must
+    // carry it too (test/mocks/mock-route-context-completeness.test.ts).
+    wakeInboxForSession: vi.fn(),
     setupSessionListeners: vi.fn(async () => {}),
     persistSessionState: vi.fn(),
     persistSessionStateNow: vi.fn(),
