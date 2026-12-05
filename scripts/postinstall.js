@@ -15,7 +15,7 @@ import { createRequire } from 'module';
 // Configuration
 // ============================================================================
 
-const MIN_NODE_VERSION = 18;
+const MIN_NODE_VERSION = 22;
 
 // Claude CLI search paths (must match src/session.ts)
 const home = homedir();
