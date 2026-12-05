@@ -418,6 +418,54 @@ describe('Session interactive idle detection', () => {
 });
 
 /**
+ * `Session.hasCompletedTurn` is the gate auto-report v2 uses to tell a finished turn from
+ * the launch "pane ready" idle. It may become true only in `_concludeIdle(turnEnded: true)`,
+ * and it never goes back to false in a running session.
+ */
+describe('Session.hasCompletedTurn', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('starts false and stays false when a freshly launched pane settles idle', () => {
+    vi.useFakeTimers();
+    const session = withFakePane('codex ready', 'codex');
+    expect(session.hasCompletedTurn).toBe(false);
+
+    const internals = session as unknown as {
+      _resetBuffers(): void;
+      _armPaneSettle(isRestored: boolean): void;
+    };
+    internals._resetBuffers();
+    internals._armPaneSettle(false);
+    vi.advanceTimersByTime(3000);
+
+    expect(session.status).toBe('idle');
+    expect(session.hasCompletedTurn).toBe(false);
+  });
+
+  it('becomes true when a real working turn goes idle, and stays true', () => {
+    vi.useFakeTimers();
+    const session = new Session({ workingDir: '/tmp', mode: 'claude' });
+    expect(session.hasCompletedTurn).toBe(false);
+
+    for (let i = 0; i < 5; i++) {
+      feed(session, COMPOSER_REPAINT);
+      vi.advanceTimersByTime(1000);
+    }
+    expect(session.isWorking).toBe(true);
+    vi.advanceTimersByTime(60_000);
+
+    expect(session.status).toBe('idle');
+    expect(session.hasCompletedTurn).toBe(true);
+
+    // A later idle re-check does not clear the flag.
+    vi.advanceTimersByTime(60_000);
+    expect(session.hasCompletedTurn).toBe(true);
+  });
+});
+
+/**
  * The launch settle (`_armPaneSettle` / `_settlePaneStartup`, 3 s after `startInteractive()`
  * started a pane). The bug this pins: it set the status to idle WITHOUT an event, and when
  * the launch paint never marked the pane working, the later idle confirmation found the

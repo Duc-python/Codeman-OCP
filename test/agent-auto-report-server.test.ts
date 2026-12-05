@@ -28,6 +28,7 @@ type FakeSession = {
   isIdle: () => boolean;
   isWorking: boolean;
   screenBlocked: boolean;
+  hasCompletedTurn: boolean;
   keepAliveTurnActive: boolean;
   writeViaMux: ReturnType<typeof vi.fn>;
   write: ReturnType<typeof vi.fn>;
@@ -39,6 +40,7 @@ function fakeSession(over: Partial<FakeSession> & { id: string; name: string }):
     isIdle: () => true,
     isWorking: false,
     screenBlocked: false,
+    hasCompletedTurn: true,
     keepAliveTurnActive: false,
     writeViaMux: vi.fn(async () => true),
     write: vi.fn(() => true),
@@ -148,6 +150,32 @@ describe('auto-report on the idle transition', () => {
     expect(lastResponseFor).not.toHaveBeenCalled();
     expect(agentInbox.pendingCount(PARENT)).toBe(0);
     expect(agentInbox.pendingCount(CHILD)).toBe(0);
+  });
+
+  it('never reports the startup idle transition, even when the reader returns chrome', async () => {
+    const { server, readSettings, lastResponseFor } = serverWith(
+      [child({ hasCompletedTurn: false }), parent()],
+      {},
+      'startup TUI chrome'
+    );
+
+    await expect(autoReportOf(server).maybeReport(CHILD)).resolves.toBe(false);
+    expect(readSettings).not.toHaveBeenCalled();
+    expect(lastResponseFor).not.toHaveBeenCalled();
+    expect(agentInbox.pendingCount(PARENT)).toBe(0);
+  });
+
+  it('reports the first real turn after a silent startup idle', async () => {
+    const session = child({ hasCompletedTurn: false });
+    const { server } = serverWith([session, parent()], {});
+    const report = autoReportOf(server);
+
+    await expect(report.maybeReport(CHILD)).resolves.toBe(false);
+    expect(agentInbox.pendingCount(PARENT)).toBe(0);
+
+    session.hasCompletedTurn = true;
+    await expect(report.maybeReport(CHILD)).resolves.toBe(true);
+    expect(inboxTexts(PARENT)).toHaveLength(1);
   });
 
   it('is disabled by an explicit false setting', async () => {

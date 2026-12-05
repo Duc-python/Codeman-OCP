@@ -24,6 +24,7 @@ function facts(over: Partial<Parameters<typeof shouldAutoReport>[0]> = {}) {
     setting: undefined as boolean | undefined,
     sessionId: CHILD,
     parentSessionId: PARENT,
+    hasCompletedTurn: true,
     keepAliveTurn: false,
     response: RESPONSE,
     lastReportedHash: null,
@@ -42,6 +43,11 @@ describe('shouldAutoReport', () => {
     expect(shouldAutoReport(facts({ setting: undefined }))).toBe(true);
     expect(shouldAutoReport(facts({ setting: true }))).toBe(true);
     expect(shouldAutoReport(facts({ setting: false }))).toBe(false);
+  });
+
+  it('never reports before a real turn (the launch pane-ready idle)', () => {
+    expect(shouldAutoReport(facts({ hasCompletedTurn: false }))).toBe(false);
+    expect(shouldAutoReport(facts({ hasCompletedTurn: false, response: 'startup TUI chrome' }))).toBe(false);
   });
 
   it('never reports a session to itself', () => {
@@ -98,7 +104,12 @@ function harness(over: Partial<AutoReportPorts> = {}) {
   const wakes: string[] = [];
   const logs: string[] = [];
   let setting: boolean | undefined = undefined;
-  let info: AutoReportSession | undefined = { parentSessionId: PARENT, name: 'worker-a', keepAliveTurn: false };
+  let info: AutoReportSession | undefined = {
+    parentSessionId: PARENT,
+    name: 'worker-a',
+    hasCompletedTurn: true,
+    keepAliveTurn: false,
+  };
   let response = RESPONSE;
   let idle = true;
   const ports: AutoReportPorts = {
@@ -140,13 +151,38 @@ describe('AutoReportService', () => {
     const setting = vi.fn(async () => true);
     const lastResponse = vi.fn(async () => RESPONSE);
     const post = vi.fn(() => ({ ok: true }));
-    const h = harness({ setting, lastResponse, post, session: () => ({ name: 'user-session', keepAliveTurn: false }) });
+    const h = harness({
+      setting,
+      lastResponse,
+      post,
+      session: () => ({ name: 'user-session', hasCompletedTurn: false, keepAliveTurn: false }),
+    });
 
     await expect(h.service.maybeReport(CHILD)).resolves.toBe(false);
     expect(setting).not.toHaveBeenCalled();
     expect(lastResponse).not.toHaveBeenCalled();
     expect(post).not.toHaveBeenCalled();
     expect(h.wakes).toEqual([]);
+  });
+
+  it('never reports a startup idle, even when the reader returns text', async () => {
+    const setting = vi.fn(async () => true);
+    const lastResponse = vi.fn(async () => 'startup TUI chrome');
+    const h = harness({
+      setting,
+      lastResponse,
+      session: () => ({
+        parentSessionId: PARENT,
+        name: 'worker-a',
+        hasCompletedTurn: false,
+        keepAliveTurn: false,
+      }),
+    });
+
+    await expect(h.service.maybeReport(CHILD)).resolves.toBe(false);
+    expect(setting).not.toHaveBeenCalled();
+    expect(lastResponse).not.toHaveBeenCalled();
+    expect(h.posts).toEqual([]);
   });
 
   it('does not read the transcript when the setting is explicitly off', async () => {
@@ -169,7 +205,9 @@ describe('AutoReportService', () => {
   });
 
   it('uses the session id prefix when the session has no name', async () => {
-    const h = harness({ session: () => ({ parentSessionId: PARENT, name: '  ', keepAliveTurn: false }) });
+    const h = harness({
+      session: () => ({ parentSessionId: PARENT, name: '  ', hasCompletedTurn: true, keepAliveTurn: false }),
+    });
     await h.service.maybeReport(CHILD);
     expect(h.posts[0]?.text.startsWith(`[auto-report] ${CHILD.slice(0, 8)} finished a turn\n\n`)).toBe(true);
   });
@@ -198,7 +236,7 @@ describe('AutoReportService', () => {
   it('skips a keep-alive turn without reading the transcript', async () => {
     const lastResponse = vi.fn(async () => RESPONSE);
     const h = harness({
-      session: () => ({ parentSessionId: PARENT, name: 'worker-a', keepAliveTurn: true }),
+      session: () => ({ parentSessionId: PARENT, name: 'worker-a', hasCompletedTurn: true, keepAliveTurn: true }),
       lastResponse,
     });
     await expect(h.service.maybeReport(CHILD)).resolves.toBe(false);

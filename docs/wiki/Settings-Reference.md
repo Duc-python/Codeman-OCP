@@ -170,13 +170,19 @@ See [Driving Codeman From An Agent](Driving-Codeman-From-An-Agent#the-codeman-ag
 
 **Auto-report finished turns to the parent** (under **Cross-session features**, synced,
 on by default for a session with a parent and off for one without) is the other half of
-the agent loop: when an agent-spawned session goes idle after a real turn, Codeman posts
-`[auto-report] <session name> finished a turn` and its last response (capped at 4 KiB) to
-the parent session's inbox, then evaluates the parent's inbox wake. The same response is
-never reported twice, keep-alive turns and empty responses are skipped, and a failed post
-is logged once and not retried for that response. A session without a parent never reads a
-transcript and never posts, so your own sessions are unchanged. An explicit off disables
-it for child sessions too.
+the agent loop: only after an agent-spawned session completes a real turn does Codeman
+post `[auto-report] <session name> finished a turn` and its last response (capped at
+4 KiB) to the parent session's inbox, then evaluate the parent's inbox wake. The launch
+"pane ready" idle is not a turn and posts nothing, even when the response reader would
+return the startup TUI. The same response is never reported twice, keep-alive turns and
+empty responses are skipped, and a failed post is logged once and not retried for that
+response. A session without a parent never reads a transcript and never posts, so your
+own sessions are unchanged. An explicit off disables it for child sessions too. The
+completed-turn flag is in memory: after a server restart a restored session reports again
+only after its next completed turn. Known limitation: an opencode session with no provider
+selected has no transcript, so after a completed turn the response reader can return TUI
+screen text and that is what gets reported; auto-report does not try to classify TUI
+chrome.
 
 **Experimental agent coordination** (under **Cross-session features**, synced, off by
 default) turns on the `codeman agent inspect`, `stage` and `submit` commands: bounded,

@@ -1701,10 +1701,11 @@ export const SettingsUpdateSchema = z
     /**
      * Auto-report a finished child turn to the parent's inbox. SYNCED. Default is ON
      * for a session that has a `parentSessionId` (an agent-spawned worker) and OFF for
-     * every session without one; an explicit false disables it. On a real idle
-     * transition the server posts `[auto-report] <name> finished a turn` plus the last
-     * response (capped at 4 KiB) to the parent, once per distinct response, then
-     * evaluates the parent's inbox wake. Keep-alive turns and empty responses are
+     * every session without one; an explicit false disables it. On an idle transition
+     * AFTER a completed real turn (`Session.hasCompletedTurn`, never the launch
+     * "pane ready" idle) the server posts `[auto-report] <name> finished a turn` plus
+     * the last response (capped at 4 KiB) to the parent, once per distinct response,
+     * then evaluates the parent's inbox wake. Keep-alive turns and empty responses are
      * skipped, and a failed post is logged once and not retried for that response.
      */
     agentAutoReport: z.boolean().optional(),

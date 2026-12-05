@@ -879,11 +879,16 @@ next idle event. Off, nothing in the inbox ever reaches a pane.
 a session with a parent, off for one without; Settings → Cross-session features) posts a
 finished child turn into the parent's inbox from the same idle transition: `[auto-report]
 <session name> finished a turn`, a blank line, then the last response capped at 4 KiB.
+It requires `Session.hasCompletedTurn` (set only by a real turn end), so the launch "pane
+ready" idle posts nothing even if the response reader returns startup TUI text; the flag
+is in memory, so a restored session reports again only after its next completed turn.
 The same response is never posted twice, keep-alive turns and empty responses are
 skipped, and a failed post is logged once and not retried for that response. Like
 `POST …/inbox`, the report releases a parent parked on `GET …/inbox?wait` and then runs
 the parent's inbox wake, so an idle parent starts a turn and a busy parent's own idle
-transition covers it. A session without a parent never posts.
+transition covers it. A session without a parent never posts. Known limitation: an
+opencode session with no provider selected has no transcript, so after a completed turn
+its TUI screen can be reported as the response; auto-report does not classify TUI chrome.
 
 ```bash
 # coordinator: leave a task for a worker
