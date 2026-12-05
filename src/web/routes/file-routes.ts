@@ -27,6 +27,7 @@ import type {
 } from '../../types.js';
 import { ApiErrorCode, createErrorResponse, getErrorMessage } from '../../types.js';
 import { compileFileQuery } from '../../utils/file-query.js';
+import { searchFilesWithRust } from '../../utils/rust-file-walk.js';
 import { describeUnknownPath, probePathKind } from '../../utils/bounded-path-probe.js';
 import { fileStreamManager } from '../../file-stream-manager.js';
 import {
@@ -1939,9 +1940,43 @@ export function registerFileRoutes(app: FastifyInstance, ctx: SessionPort & Even
     // it is bounded independently by maxMatches on top of the shared maxFiles
     // and maxDepth caps, and reports `truncated` when it stops early.
     if (matcher) {
-      const matches: FileTreeNode[] = [];
       const maxMatches = 1000;
+      // Opt-in Rust walk (`CODEMAN_RUST_CORE=1`). It mirrors the BFS below,
+      // including the locale-collated per-folder sort, so the response is
+      // byte-identical. Any failure returns null and the JS walk runs instead.
+      // An outside worktree lists absolute paths, so it stays on the JS path;
+      // a non-numeric `depth` also falls back rather than guessing a cap.
+      if (!walksOutside && Number.isFinite(maxDepth)) {
+        const rustWalk = await searchFilesWithRust({
+          root: walkRoot,
+          displayRoot: workingDir,
+          query: (q ?? '').trim(),
+          maxDepth,
+          maxFiles,
+          maxMatches,
+          includeHidden,
+          excludeDirs: Array.from(excludeDirs),
+        });
+        if (rustWalk) {
+          return {
+            success: true,
+            data: {
+              root: walkRoot,
+              ...(reportedWorktree && { worktree: reportedWorktree }),
+              tree: [],
+              matches: rustWalk.matches,
+              totalFiles: rustWalk.totalFiles,
+              totalDirectories: rustWalk.totalDirectories,
+              truncated: rustWalk.truncated,
+              matchCount: rustWalk.matchCount,
+              query: (q ?? '').trim(),
+              mode: 'search' as const,
+            },
+          };
+        }
+      }
 
+      const matches: FileTreeNode[] = [];
       const queue: WalkCursor[] = [{ dirPath: walkRoot, depth: 1, index: 0 }];
       // Folders the read ceiling kept shut or that did not answer. What was already read still gets its turns.
       const unread: WalkCursor[] = [];

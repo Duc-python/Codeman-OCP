@@ -3,10 +3,14 @@
 //! 1,000-match caps, excluded/hidden folders, directories first).
 
 use crate::matcher::{lower_string, FileQueryMatcher};
+use icu_collator::options::CollatorOptions;
+use icu_collator::{Collator, CollatorBorrowed, CollatorPreferences};
+use icu_locale_core::Locale;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::{HashSet, VecDeque};
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 pub const DEFAULT_MAX_DEPTH: usize = 5;
@@ -41,6 +45,9 @@ pub struct WalkRequest {
     pub max_matches: usize,
     pub include_hidden: bool,
     pub exclude_dirs: Vec<String>,
+    /// ICU locale for the per-folder name sort, matching the caller's
+    /// `Intl.Collator().resolvedOptions().locale`. Defaults to en-US.
+    pub locale: Option<String>,
     pub hash_only: bool,
     /// Warm-loop count for the benchmark only. One for the integration.
     pub repeat: usize,
@@ -83,6 +90,20 @@ pub fn search(request: &WalkRequest) -> Result<Value, String> {
         .map(PathBuf::from)
         .unwrap_or_else(|| root.clone());
     let excludes: HashSet<String> = request.exclude_dirs.iter().cloned().collect();
+    let locale: Locale = request
+        .locale
+        .as_deref()
+        .unwrap_or("en-US")
+        .parse()
+        .map_err(|_| {
+            format!(
+                "invalid collation locale: {}",
+                request.locale.as_deref().unwrap_or("en-US")
+            )
+        })?;
+    let preferences = CollatorPreferences::from(&locale);
+    let collator = Collator::try_new(preferences, CollatorOptions::default())
+        .map_err(|error| format!("collator unavailable for {locale}: {error}"))?;
 
     let mut last = json!({
         "matches": [],
@@ -94,7 +115,14 @@ pub fn search(request: &WalkRequest) -> Result<Value, String> {
         "hash": "0000000000000000"
     });
     for _ in 0..request.repeat.max(1) {
-        last = search_once(&root, &display_root, matcher.as_ref(), &excludes, request);
+        last = search_once(
+            &root,
+            &display_root,
+            matcher.as_ref(),
+            &excludes,
+            &collator,
+            request,
+        );
     }
     Ok(last)
 }
@@ -104,6 +132,7 @@ fn search_once(
     display_root: &Path,
     matcher: Option<&FileQueryMatcher>,
     excludes: &HashSet<String>,
+    collator: &CollatorBorrowed<'static>,
     request: &WalkRequest,
 ) -> Value {
     let mut matches: Vec<MatchItem> = Vec::new();
@@ -168,8 +197,13 @@ fn search_once(
                 let budget_left = request
                     .max_files
                     .saturating_sub(total_files + total_directories);
-                entries_read +=
-                    read_walk_folder(&mut cursor, budget_left, request.include_hidden, excludes);
+                entries_read += read_walk_folder(
+                    &mut cursor,
+                    budget_left,
+                    request.include_hidden,
+                    excludes,
+                    collator,
+                );
                 if cursor.unanswered {
                     unread += 1;
                 }
@@ -267,6 +301,7 @@ fn read_walk_folder(
     budget_left: usize,
     include_hidden: bool,
     excludes: &HashSet<String>,
+    collator: &CollatorBorrowed<'static>,
 ) -> usize {
     // The JS walk probes folders below the root before reading them, so an
     // unresponsive mount is reported instead of silently treated as empty.
@@ -274,6 +309,13 @@ fn read_walk_folder(
         match fs::metadata(&cursor.dir_path) {
             Ok(meta) if meta.is_dir() => {}
             Ok(_) => return 0,
+            // ENOENT/ENOTDIR mean "absent" in the TS probe; every other error
+            // means "unknown" and must keep the folder on the unfinished list.
+            Err(error)
+                if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) =>
+            {
+                return 0;
+            }
             Err(_) => {
                 cursor.unanswered = true;
                 return 0;
@@ -304,7 +346,14 @@ fn read_walk_folder(
             is_dir,
         });
     }
-    listed.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.cmp(&b.name)));
+    // Directories first, then the same ICU collation Node's `localeCompare`
+    // uses. `sort_by` is stable, so names that collate equal keep the
+    // filesystem's readdir order, exactly as the JS stable sort does.
+    listed.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| collator.compare(&a.name, &b.name))
+    });
     cursor.more = listed.len() > budget_left;
     if cursor.more {
         listed.truncate(budget_left);
@@ -386,6 +435,7 @@ mod tests {
             max_matches: DEFAULT_MAX_MATCHES,
             include_hidden: false,
             exclude_dirs: DEFAULT_EXCLUDES.iter().map(|s| s.to_string()).collect(),
+            locale: None,
             hash_only: false,
             repeat: 1,
         })
@@ -407,6 +457,39 @@ mod tests {
     }
 
     #[test]
+    fn sorts_folders_first_then_with_locale_collation() {
+        let root = temp_dir("collate");
+        fs::create_dir_all(root.join("zdir")).unwrap();
+        for name in ["B.txt", "a.txt", "A.txt"] {
+            write_file(&root.join(name));
+        }
+        let result = search(&WalkRequest {
+            root: root.to_string_lossy().into_owned(),
+            display_root: None,
+            query: "*".to_string(),
+            max_depth: DEFAULT_MAX_DEPTH,
+            max_files: DEFAULT_MAX_FILES,
+            max_matches: DEFAULT_MAX_MATCHES,
+            include_hidden: false,
+            exclude_dirs: vec![],
+            locale: None,
+            hash_only: false,
+            repeat: 1,
+        })
+        .unwrap();
+        let names: Vec<&str> = result["matches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["name"].as_str().unwrap())
+            .collect();
+        // Byte order would put "B.txt" before "a.txt" and "A.txt" before
+        // "a.txt"; localeCompare puts the folder first, then a, A, B.
+        assert_eq!(names, ["zdir", "a.txt", "A.txt", "B.txt"]);
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
     fn stops_at_match_limit_and_reports_truncated() {
         let root = temp_dir("many");
         for index in 0..1100 {
@@ -421,6 +504,7 @@ mod tests {
             max_matches: 1000,
             include_hidden: false,
             exclude_dirs: vec![],
+            locale: None,
             hash_only: false,
             repeat: 1,
         })
