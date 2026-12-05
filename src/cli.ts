@@ -16,34 +16,20 @@ import { isAbsolute, join } from 'node:path';
 import { homedir } from 'node:os';
 import { dataPath } from './config/instance.js';
 import { readCodemanCredentials } from './codeman-credentials.js';
-import { runNotify } from './cli-notify.js';
 import { casePath } from './config/cases-dir.js';
 import { assertValidBasePath } from './config/base-path.js';
-import {
-  agentSkillDir,
-  agentSkillDirFor,
-  CLAUDE_AGENT_SKILL_DIR,
-  installAgentSkillInto,
-  removeAgentSkillFrom,
-  type AgentSkillApplyResult,
-} from './hooks-config.js';
-import type { AgentSkillDir } from './config/cli-registry/types.js';
-import { getCli, listClis } from './config/cli-registry/registry.js';
-import { registerAgentCommands } from './cli-agent.js';
+import { agentSkillDir, agentSkillDirFor, CLAUDE_AGENT_SKILL_DIR } from './config/agent-skill-paths.js';
+import type { AgentSkillApplyResult } from './hooks-config.js';
+import { registerAgentCommands } from './cli-agent-commands.js';
 import { registerHistoryCommands } from './cli-history.js';
-import { resolveMcpConfig, runMcpStdio } from './mcp-server.js';
-import { getSessionManager } from './session-manager.js';
-import { getTaskQueue } from './task-queue.js';
-import { getRalphLoop } from './ralph-loop.js';
-import { getStore } from './state-store.js';
+import type { AgentSkillDir } from './config/cli-registry/types.js';
 import { getErrorMessage } from './types.js';
-import { DOCUMENT_ATTACHMENT_EXTENSIONS, isSupportedAttachmentExtension } from './attachment-registry.js';
-import { daemonStatus, startDaemon, stopDaemon, type WebLaunchOptions } from './daemon-control.js';
-import { installService, serviceStatus, uninstallService } from './service-installer.js';
 import { isLoopbackBindHost, isUnauthenticatedNetworkAcknowledged } from './web/network-auth-policy.js';
 import { confirm, heading, isInteractive, kv, palette, rule, tint, withSpinner, type Tone } from './cli-style.js';
 import type { ToolResult } from './utils/dependency-checker.js';
 import type { ReportStyle } from './utils/dependency-report.js';
+import type { RalphLoop } from './ralph-loop.js';
+import type { WebLaunchOptions } from './daemon-control.js';
 
 const require = createRequire(import.meta.url);
 const pkg = require('../package.json') as { version: string };
@@ -103,6 +89,7 @@ program
   .option('-s, --session <id>', 'Codeman session ID (defaults to CODEMAN_SESSION_ID)')
   .option('--url <url>', 'Codeman API URL (defaults to CODEMAN_API_URL)')
   .action(async (message: string, options) => {
+    const { runNotify } = await import('./cli-notify.js');
     const { code, out, err } = await runNotify({ message, ...options }, process.env, process.cwd());
     if (out) console.log(code === 0 && out.startsWith('Posted') ? palette.ok(`✓ ${out}`) : out);
     if (err) console.error(palette.err(`✗ ${err}`));
@@ -115,6 +102,7 @@ program
   .option('-s, --session <id>', 'Codeman session ID (defaults to CODEMAN_SESSION_ID)')
   .option('--url <url>', 'Codeman API URL (defaults to CODEMAN_API_URL or https://127.0.0.1:3000)')
   .action(async (filePath, options) => {
+    const { DOCUMENT_ATTACHMENT_EXTENSIONS, isSupportedAttachmentExtension } = await import('./attachment-registry.js');
     const extension = String(filePath).split('.').pop()?.toLowerCase() || '';
     if (!isAbsolute(filePath) || !isSupportedAttachmentExtension(extension)) {
       console.error(
@@ -206,11 +194,14 @@ function resolveSkillTarget(options: { case?: string; skillDir?: AgentSkillDir }
  * Code (each CLI keeps its user-level skills somewhere else, and `npx skills add`
  * already knows every one of those places).
  */
-export function resolveSkillInstallDir(options: {
+export async function resolveSkillInstallDir(options: {
   mode?: string;
   case?: string;
-}): { skillDir: AgentSkillDir; error?: undefined } | { skillDir?: undefined; error: string } {
+}): Promise<{ skillDir: AgentSkillDir; error?: undefined } | { skillDir?: undefined; error: string }> {
   const mode = options.mode ?? 'claude';
+  // The registry (and its Zod schema) is only needed by the skill commands; keeping
+  // it out of the module graph is what makes `--help` cheap.
+  const { getCli } = await import('./config/cli-registry/registry.js');
   const cli = getCli(mode);
   if (!cli) return { error: `Unknown mode: ${mode}` };
   const skillDir = agentSkillDir(cli.capabilities);
@@ -227,7 +218,8 @@ export function resolveSkillInstallDir(options: {
  * Every distinct skills directory the registry can inject into, so
  * `skill uninstall --case` removes whatever any CLI's session left there.
  */
-export function registryAgentSkillDirs(): AgentSkillDir[] {
+export async function registryAgentSkillDirs(): Promise<AgentSkillDir[]> {
+  const { listClis } = await import('./config/cli-registry/registry.js');
   const dirs = new Set<AgentSkillDir>();
   for (const cli of listClis()) {
     const dir = agentSkillDir(cli.capabilities);
@@ -283,12 +275,13 @@ skillCmd
   )
   .action(async (options: { global?: boolean; case?: string; mode?: string }) => {
     try {
-      const resolved = resolveSkillInstallDir(options);
+      const resolved = await resolveSkillInstallDir(options);
       if (resolved.error !== undefined) {
         console.error(palette.err(`✗ ${resolved.error}`));
         process.exit(1);
       }
       const target = resolveSkillTarget({ case: options.case, skillDir: resolved.skillDir });
+      const { installAgentSkillInto } = await import('./hooks-config.js');
       reportSkillResult(await installAgentSkillInto(target), target);
     } catch (err) {
       console.error(palette.err(`✗ Failed to install agent skill: ${getErrorMessage(err)}`));
@@ -306,6 +299,7 @@ skillCmd
   )
   .action(async (options: { global?: boolean; case?: string }) => {
     try {
+      const { removeAgentSkillFrom } = await import('./hooks-config.js');
       if (!options.case) {
         const target = resolveSkillTarget(options);
         reportSkillResult(await removeAgentSkillFrom(target), target);
@@ -313,7 +307,7 @@ skillCmd
       }
       let failed = false;
       let removedAny = false;
-      for (const skillDir of registryAgentSkillDirs()) {
+      for (const skillDir of await registryAgentSkillDirs()) {
         const target = resolveSkillTarget({ case: options.case, skillDir });
         const result = await removeAgentSkillFrom(target);
         if (result === 'absent') continue;
@@ -361,6 +355,7 @@ program
     'Let the tools prompt, interrupt and delete sessions this server did not start (default: only its own)'
   )
   .action(async (options: { url?: string; allowAnySession?: boolean }) => {
+    const { resolveMcpConfig, runMcpStdio } = await import('./mcp-server.js');
     await runMcpStdio(
       resolveMcpConfig({ url: options.url, allowAnySession: options.allowAnySession, version: pkg.version })
     );
@@ -377,6 +372,7 @@ sessionCmd
   .option('-d, --dir <path>', 'Working directory', process.cwd())
   .action(async (options) => {
     try {
+      const { getSessionManager } = await import('./session-manager.js');
       const manager = getSessionManager();
       const session = await manager.createSession(options.dir);
       console.log(palette.ok(`✓ Session started: ${session.id}`));
@@ -393,6 +389,7 @@ sessionCmd
   .description('Stop a session')
   .action(async (id) => {
     try {
+      const { getSessionManager } = await import('./session-manager.js');
       const manager = getSessionManager();
       await manager.stopSession(id);
       console.log(palette.ok(`✓ Session stopped: ${id}`));
@@ -414,7 +411,8 @@ function sessionStatusLabel(status: string): string {
  * drifted (it lost the stopped and web-server sections), so it now calls the
  * same renderer and only opts out of those two sections.
  */
-function printSessionList(options: { includeStored: boolean }): void {
+async function printSessionList(options: { includeStored: boolean }): Promise<void> {
+  const { getSessionManager } = await import('./session-manager.js');
   const manager = getSessionManager();
   const sessions = manager.getAllSessions();
   const stored = manager.getStoredSessions();
@@ -469,13 +467,14 @@ sessionCmd
   .command('list')
   .alias('ls')
   .description('List all sessions')
-  .action(() => printSessionList({ includeStored: true }));
+  .action(async () => printSessionList({ includeStored: true }));
 
 sessionCmd
   .command('logs <id>')
   .description('View session output')
   .option('-e, --errors', 'Show stderr instead of stdout')
-  .action((id, options) => {
+  .action(async (id, options) => {
+    const { getSessionManager } = await import('./session-manager.js');
     const manager = getSessionManager();
     const output = options.errors ? manager.getSessionError(id) : manager.getSessionOutput(id);
 
@@ -503,7 +502,8 @@ taskCmd
   .option('-p, --priority <n>', 'Priority (higher = first)', '0')
   .option('-c, --completion <phrase>', 'Completion phrase to detect')
   .option('--timeout <ms>', 'Timeout in milliseconds')
-  .action((prompt, options) => {
+  .action(async (prompt, options) => {
+    const { getTaskQueue } = await import('./task-queue.js');
     const queue = getTaskQueue();
     const task = queue.addTask({
       prompt,
@@ -522,7 +522,8 @@ taskCmd
   .alias('ls')
   .description('List all tasks')
   .option('-s, --status <status>', 'Filter by status (pending, running, completed, failed)')
-  .action((options) => {
+  .action(async (options) => {
+    const { getTaskQueue } = await import('./task-queue.js');
     const queue = getTaskQueue();
     let tasks = queue.getAllTasks();
 
@@ -562,7 +563,8 @@ taskCmd
 taskCmd
   .command('status <id>')
   .description('Show task details')
-  .action((id) => {
+  .action(async (id) => {
+    const { getTaskQueue } = await import('./task-queue.js');
     const queue = getTaskQueue();
     const task = queue.getTask(id);
 
@@ -594,7 +596,8 @@ taskCmd
   .command('remove <id>')
   .alias('rm')
   .description('Remove a task')
-  .action((id) => {
+  .action(async (id) => {
+    const { getTaskQueue } = await import('./task-queue.js');
     const queue = getTaskQueue();
     if (queue.removeTask(id)) {
       console.log(palette.ok(`✓ Task removed: ${id}`));
@@ -608,7 +611,8 @@ taskCmd
   .description('Clear completed/failed tasks')
   .option('-a, --all', 'Clear all tasks')
   .option('-f, --failed', 'Clear only failed tasks')
-  .action((options) => {
+  .action(async (options) => {
+    const { getTaskQueue } = await import('./task-queue.js');
     const queue = getTaskQueue();
     let count: number;
 
@@ -634,6 +638,7 @@ ralphCmd
   .option('-m, --min-hours <hours>', 'Minimum duration in hours')
   .option('--no-auto-generate', 'Disable auto-generating follow-up tasks')
   .action(async (options) => {
+    const { getRalphLoop } = await import('./ralph-loop.js');
     const loop = getRalphLoop({
       autoGenerateTasks: options.autoGenerate,
     });
@@ -682,7 +687,8 @@ ralphCmd
 ralphCmd
   .command('stop')
   .description('Stop the Ralph loop')
-  .action(() => {
+  .action(async () => {
+    const { getRalphLoop } = await import('./ralph-loop.js');
     const loop = getRalphLoop();
     if (!loop.isRunning()) {
       console.log(palette.warn('Ralph loop is not running'));
@@ -695,13 +701,14 @@ ralphCmd
 ralphCmd
   .command('status')
   .description('Show Ralph loop status')
-  .action(() => {
+  .action(async () => {
+    const { getRalphLoop } = await import('./ralph-loop.js');
     const loop = getRalphLoop();
     const stats = loop.getStats();
     printStats(stats);
   });
 
-function printStats(stats: ReturnType<ReturnType<typeof getRalphLoop>['getStats']>) {
+function printStats(stats: ReturnType<RalphLoop['getStats']>) {
   const statusColor =
     stats.status === 'running' ? palette.ok : stats.status === 'paused' ? palette.warn : palette.muted;
 
@@ -815,6 +822,7 @@ program
   .description('Show whether the Codeman web server is running, plus session/task state')
   .option('--url <url>', 'Server URL to probe (defaults to CODEMAN_API_URL, then local port)')
   .action(async (options: { url?: string }) => {
+    const { getTaskQueue } = await import('./task-queue.js');
     // Issue #230: this command runs in its own fresh process, and the old output
     // reported THAT process's (always-stopped) Ralph loop under a bare "Status:",
     // reading as "the server is down" while the web service ran fine. Probe the
@@ -860,6 +868,7 @@ program
       console.log(kv('Idle', String(live.filter((s) => s.status === 'idle').length)));
       console.log(kv('Busy', String(live.filter((s) => s.status === 'busy').length)));
     } else {
+      const { getSessionManager } = await import('./session-manager.js');
       const manager = getSessionManager();
       const storedValues = Object.values(manager.getStoredSessions());
       console.log(heading('Sessions (from saved state):'));
@@ -897,6 +906,8 @@ program
       }
     }
 
+    const { getSessionManager } = await import('./session-manager.js');
+    const { getStore } = await import('./state-store.js');
     const manager = getSessionManager();
     const store = getStore();
 
@@ -912,6 +923,7 @@ program
   .description('Start a new session (shorthand)')
   .option('-d, --dir <path>', 'Working directory', process.cwd())
   .action(async (options) => {
+    const { getSessionManager } = await import('./session-manager.js');
     const manager = getSessionManager();
     const session = await manager.createSession(options.dir);
     console.log(palette.ok(`✓ Session started: ${session.id}`));
@@ -921,7 +933,7 @@ program
   .command('list')
   .alias('ls')
   .description('List active sessions (shorthand; `codeman session list` also shows stopped ones)')
-  .action(() => printSessionList({ includeStored: false }));
+  .action(async () => printSessionList({ includeStored: false }));
 
 // ============ TUI ============
 
@@ -1050,6 +1062,7 @@ const webCmd = addWebLaunchOptions(program.command('web').description('Start the
   .option('--status', 'Report whether a detached server is running');
 
 webCmd.action(async (options) => {
+  const { daemonStatus, startDaemon, stopDaemon } = await import('./daemon-control.js');
   // The flag is surfaced to the rest of the process via the env var so
   // isMultiUserMode() has a single source of truth (see config/multiuser.ts).
   if (options.multiuser) process.env.CODEMAN_MULTIUSER = '1';
@@ -1180,6 +1193,7 @@ const serviceCmd = program
 addWebLaunchOptions(
   serviceCmd.command('install').description('Install and start the service, then verify it answers')
 ).action(async (options) => {
+  const { installService } = await import('./service-installer.js');
   const launch = toWebLaunchOptions(options);
   warnIfUnauthenticatedNetwork(launch);
 
@@ -1208,7 +1222,8 @@ addWebLaunchOptions(
 serviceCmd
   .command('uninstall')
   .description('Stop the service and remove its unit file')
-  .action(() => {
+  .action(async () => {
+    const { uninstallService } = await import('./service-installer.js');
     const result = uninstallService();
     if (!result.ok) {
       console.error(palette.err(`✗ ${result.message}`));
@@ -1220,6 +1235,7 @@ serviceCmd
 addWebLaunchOptions(
   serviceCmd.command('status').description('Show whether the service is installed and running')
 ).action(async (options) => {
+  const { serviceStatus } = await import('./service-installer.js');
   const status = await serviceStatus(toWebLaunchOptions(options));
   if (!status.kind) {
     console.log(palette.warn(`No supported supervisor on ${process.platform}. Use \`codeman web -d\` instead.`));

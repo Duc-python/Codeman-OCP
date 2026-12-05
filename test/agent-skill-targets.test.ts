@@ -171,25 +171,29 @@ describe('capabilities.agentSkillDir validation (clis.json is user-editable)', (
 });
 
 describe('codeman skill install|uninstall follow the registry', () => {
-  it('--mode claude (the default) installs into .claude/skills, user-level or per case', () => {
-    expect(resolveSkillInstallDir({})).toEqual({ skillDir: CLAUDE_AGENT_SKILL_DIR });
-    expect(resolveSkillInstallDir({ mode: 'claude', case: 'x' })).toEqual({ skillDir: CLAUDE_AGENT_SKILL_DIR });
+  it('--mode claude (the default) installs into .claude/skills, user-level or per case', async () => {
+    expect(await resolveSkillInstallDir({})).toEqual({ skillDir: CLAUDE_AGENT_SKILL_DIR });
+    expect(await resolveSkillInstallDir({ mode: 'claude', case: 'x' })).toEqual({
+      skillDir: CLAUDE_AGENT_SKILL_DIR,
+    });
   });
 
-  it('--mode codex installs per case into .agents/skills, and points a user-level install at npx skills', () => {
-    expect(resolveSkillInstallDir({ mode: 'codex', case: 'x' })).toEqual({ skillDir: AGENTS_DIR });
-    expect(resolveSkillInstallDir({ mode: 'codex' }).error).toContain(
+  it('--mode codex installs per case into .agents/skills, and points a user-level install at npx skills', async () => {
+    expect(await resolveSkillInstallDir({ mode: 'codex', case: 'x' })).toEqual({ skillDir: AGENTS_DIR });
+    expect((await resolveSkillInstallDir({ mode: 'codex' })).error).toContain(
       'npx skills add Duc-python/Codeman-OCP --skill codeman -g'
     );
   });
 
-  it('refuses a mode without a skill and an unknown mode', () => {
-    expect(resolveSkillInstallDir({ mode: 'shell', case: 'x' }).error).toContain('takes no Codeman agent skill');
-    expect(resolveSkillInstallDir({ mode: 'nope', case: 'x' }).error).toContain('Unknown mode');
+  it('refuses a mode without a skill and an unknown mode', async () => {
+    expect((await resolveSkillInstallDir({ mode: 'shell', case: 'x' })).error).toContain(
+      'takes no Codeman agent skill'
+    );
+    expect((await resolveSkillInstallDir({ mode: 'nope', case: 'x' })).error).toContain('Unknown mode');
   });
 
-  it('uninstall --case covers every distinct directory the registry can write, once each', () => {
-    const dirs = registryAgentSkillDirs();
+  it('uninstall --case covers every distinct directory the registry can write, once each', async () => {
+    const dirs = await registryAgentSkillDirs();
     expect(new Set(dirs).size).toBe(dirs.length);
     expect(dirs).toContain(CLAUDE_AGENT_SKILL_DIR);
     for (const cli of listClis()) {
