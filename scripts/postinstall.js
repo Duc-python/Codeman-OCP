@@ -142,7 +142,9 @@ if (majorVersion < MIN_NODE_VERSION) {
     console.log(colors.red(`✗ Node.js v${nodeVersion} is too old`));
     console.log(colors.dim(`  Minimum required: v${MIN_NODE_VERSION}`));
     console.log('');
-    hasErrors = true;
+    // Stop here: the rest of this script uses APIs that do not exist on older
+    // Node.js, and a stack trace from those is far less useful than this line.
+    process.exit(1);
 } else {
     console.log(colors.green(`✓ Node.js v${nodeVersion}`) + colors.dim(` (meets >=v${MIN_NODE_VERSION} requirement)`));
 }
