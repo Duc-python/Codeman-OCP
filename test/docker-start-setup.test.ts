@@ -54,6 +54,14 @@ const BASH = execFileSync('bash', ['-c', 'command -v bash'], { encoding: 'utf-8'
 /** The run on a real terminal needs util-linux `script`; BSD's takes different arguments. */
 const HAS_PTY = process.platform === 'linux' && spawnSync('script', ['--version']).status === 0;
 
+/**
+ * `Start-Codeman.sh` refuses first-run setup as root by design (a root-owned
+ * docker/.env would break the in-container chown). These cases exercise that
+ * first-run path, so they only make sense for a normal account; CI runs non-root.
+ */
+const IS_ROOT = (process.geteuid?.() ?? -1) === 0;
+const nonRootIt = IS_ROOT ? it.skip : it;
+
 /** The values the first run fills in; every other line must be the example's. */
 const REWRITTEN_KEYS = ['TZ', 'CODEMAN_APPDATA_PATH', 'CODEMAN_CASES_PATH', 'CODEMAN_PORT', 'CODEMAN_PASSWORD'];
 
@@ -275,7 +283,7 @@ describe('Start-Codeman.sh first run (no docker/.env yet)', () => {
     execFileSync('bash', ['-n', join(ROOT, 'docker/Start-Codeman.sh')]);
   });
 
-  it('writes docker/.env from .env.example with every key the updater requires, mode 0600', () => {
+  nonRootIt('writes docker/.env from .env.example with every key the updater requires, mode 0600', () => {
     const r = runStart(['--setup-only']);
     expect(r.status, r.stderr).toBe(0);
     expect(r.env).not.toBeNull();
@@ -288,7 +296,7 @@ describe('Start-Codeman.sh first run (no docker/.env yet)', () => {
     expect(r.log.some((l) => / (up|build|config)( |$)/.test(l))).toBe(false);
   });
 
-  it('changes only the five first-run values and keeps every other line of the example', () => {
+  nonRootIt('changes only the five first-run values and keeps every other line of the example', () => {
     const r = runStart(['--setup-only']);
     const generated = (r.env as string).split('\n');
     const exampleLines = example.split('\n');
@@ -307,7 +315,7 @@ describe('Start-Codeman.sh first run (no docker/.env yet)', () => {
     }
   });
 
-  it('defaults: a data folder of its own under HOME, cases inside it, a strong alphanumeric password', () => {
+  nonRootIt('defaults: a data folder of its own under HOME, cases inside it, a strong alphanumeric password', () => {
     const r = runStart(['--setup-only']);
     const env = r.env as string;
     const appdata = envValue(env, 'CODEMAN_APPDATA_PATH');
@@ -325,7 +333,7 @@ describe('Start-Codeman.sh first run (no docker/.env yet)', () => {
     expect(r.stdout).toMatch(/No questions asked/);
   });
 
-  it('takes presets from the environment and quotes values Compose would otherwise interpolate', () => {
+  nonRootIt('takes presets from the environment and quotes values Compose would otherwise interpolate', () => {
     const r = runStart(['--setup-only'], {
       env: { CODEMAN_PASSWORD: 'pa$$ #word', CODEMAN_PORT: '4567', CODEMAN_APPDATA_PATH: '/srv/My Data/codeman/' },
     });
@@ -359,7 +367,7 @@ describe('Start-Codeman.sh first run (no docker/.env yet)', () => {
       /installed directly/,
     ],
     ['the checkout behind a doubled slash', ({ repo }: { repo: string }) => `${repo}//data`, /copied into the image/],
-  ])('refuses %s as the data folder and writes nothing', (_name, appdata, reason) => {
+  ])('refuses %s as the data folder and writes nothing', { skip: IS_ROOT }, (_name, appdata, reason) => {
     const r = runStart(['--setup-only'], { appdata });
     expect(r.status).toBe(1);
     expect(r.stderr).toMatch(reason);
@@ -377,7 +385,7 @@ describe('Start-Codeman.sh first run (no docker/.env yet)', () => {
     expect(r.env).toBeNull();
   });
 
-  it('refuses a data folder ending in a backslash, even behind a trailing slash', () => {
+  nonRootIt('refuses a data folder ending in a backslash, even behind a trailing slash', () => {
     for (const path of ['/srv/data\\', '/srv/data\\/']) {
       const r = runStart(['--setup-only'], { env: { CODEMAN_APPDATA_PATH: path } });
       expect(r.status).toBe(1);
@@ -388,6 +396,7 @@ describe('Start-Codeman.sh first run (no docker/.env yet)', () => {
 
   it.each(['mid\\dle-pass', 'pa$$ #word', 'back`tick"quote', 'tab\there'])(
     'writes %j so Compose reads it back exactly',
+    { skip: IS_ROOT },
     (password) => {
       const r = runStart(['--setup-only'], { env: { CODEMAN_PASSWORD: password } });
       expect(r.status, r.stderr).toBe(0);
@@ -418,7 +427,7 @@ describe('Start-Codeman.sh first run (no docker/.env yet)', () => {
     expect(r.envKind).toBe('symlink');
   });
 
-  it('keeps a folder name that merely starts with a dot or dots', () => {
+  nonRootIt('keeps a folder name that merely starts with a dot or dots', () => {
     const r = runStart(['--setup-only'], { appdata: ({ home }) => `${home}/..data/.state` });
     expect(r.status, r.stderr).toBe(0);
     expect(envValue(r.env as string, 'CODEMAN_APPDATA_PATH')).toBe(`${r.home}/..data/.state`);
@@ -463,7 +472,7 @@ describe('Start-Codeman.sh preflight', () => {
     expect(r.env).toBeNull();
   });
 
-  it('accepts newer Compose majors (v5 here) and a v-prefixed version', () => {
+  nonRootIt('accepts newer Compose majors (v5 here) and a v-prefixed version', () => {
     expect(runStart(['--setup-only'], { env: { STUB_COMPOSE_VERSION: '5.5.0' } }).status).toBe(0);
     expect(runStart(['--setup-only'], { env: { STUB_COMPOSE_VERSION: 'v2.27.2' } }).status).toBe(0);
   });
@@ -515,7 +524,7 @@ describe('Start-Codeman.sh on an existing install', () => {
  * `DOCKER_SOCKET` check, which Windows cannot provide reliably (see the note in
  * docker-entrypoint.test.ts), so it runs on Linux and macOS only.
  */
-describe.skipIf(process.platform === 'win32')('Start-Codeman.sh first run, start to summary', () => {
+describe.skipIf(process.platform === 'win32' || IS_ROOT)('Start-Codeman.sh first run, start to summary', () => {
   let sockDir = '';
   let sockPath = '';
   let server: Server | null = null;

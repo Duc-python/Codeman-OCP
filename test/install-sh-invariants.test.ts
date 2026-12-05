@@ -23,6 +23,9 @@ import { ARCHIVE_INSTALL_MARKER } from '../src/web/self-update.js';
 const INSTALL_SH = fileURLToPath(new URL('../install.sh', import.meta.url));
 const SOURCE = readFileSync(INSTALL_SH, 'utf-8');
 
+/** This box can run as root; the install script's first-run path is non-root by design. */
+const IS_ROOT = (process.geteuid?.() ?? -1) === 0;
+
 /** Lines with the leading `#` comments removed, so prose quoting a banned form is not a hit. */
 const CODE_LINES = SOURCE.split('\n').filter((line) => !/^\s*#/.test(line));
 const CODE = CODE_LINES.join('\n');
@@ -1819,7 +1822,9 @@ describe('install.sh no-admin route', () => {
     );
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout + result.stderr).not.toContain('unbound variable');
-    expect(result.stdout.match(/--operator=\S/g)?.length).toBe(2);
+    // As root `ensure_tailscale_operator` returns at its `EUID -eq 0` guard, so only
+    // `offer_install_tailscale` prints the hint. CI runs non-root and must see both.
+    expect(result.stdout.match(/--operator=\S/g)?.length).toBe(IS_ROOT ? 1 : 2);
   });
 
   it('drops a trailing slash from CODEMAN_INSTALL_DIR', () => {

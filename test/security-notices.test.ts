@@ -402,7 +402,17 @@ const VERSION_KEY = 'codeman-whats-new-seen';
 const RUNNING = '1.43.0';
 const NOTES = { version: RUNNING, highlights: ['Alpha', 'Beta', 'Gamma', 'Delta'] };
 const UPDATE_TEXT = 'Codeman updated to v1.43.0: Alpha · Beta · Gamma (+1 more)';
-const RELEASE_URL = 'https://github.com/Ark0N/Codeman/releases/tag/codeman%401.43.0';
+/** The release page the UI opens for a version, derived from this repo's own origin. */
+function releaseUrlFor(version: string): string {
+  const pkg = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')) as {
+    repository?: string | { url?: string };
+  };
+  const raw = typeof pkg.repository === 'string' ? pkg.repository : pkg.repository?.url;
+  const match = raw?.match(/github\.com[/:]([^/]+)\/([^/#]+?)(?:\.git)?\/?$/);
+  if (!match) throw new Error(`package.json repository URL is not a GitHub URL: ${String(raw)}`);
+  return `https://github.com/${match[1]}/${match[2]}/releases/tag/codeman%40${version}`;
+}
+const RELEASE_URL = releaseUrlFor(RUNNING);
 const DATA = {
   notices: [
     notice({

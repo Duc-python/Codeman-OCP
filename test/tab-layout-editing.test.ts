@@ -1191,6 +1191,19 @@ describe('the server places created and closed sessions; the browser never echoe
 });
 
 describe('a session arriving inside a collapsed group', () => {
+  // WSL2's clock can step backwards by seconds. The arrival mark compares
+  // Date.now() with a wall-clock deadline, so a backwards step makes the removal
+  // timer bail and the class stay forever. Drive only the app's own clock from
+  // its monotonic performance.now() for this block; the product is untouched.
+  let realNow: () => number;
+  beforeEach(() => {
+    realNow = win.Date.now;
+    win.Date.now = () => Math.round(win.performance.now());
+  });
+  afterEach(() => {
+    win.Date.now = realNow;
+  });
+
   it('briefly marks the group header instead of arriving silently', async () => {
     installFetch();
     const app = makeApp();
@@ -1203,10 +1216,15 @@ describe('a session arriving inside a collapsed group', () => {
     expect(row('kid')).toBeNull();
     expect(header('gx').classList.contains('tab-layout-group-arrived')).toBe(true);
     expect(header('gy').classList.contains('tab-layout-group-arrived')).toBe(false);
-    // It survives a re-render while it lasts, then goes.
+    // It survives a re-render while it lasts, then goes. The mark lasts
+    // TAB_GROUP_ARRIVAL_MS (2 s); poll on the same monotonic clock instead of
+    // sleeping a fixed 2.1 s, which a loaded CI box can overshoot.
     app._fullRenderSessionTabs();
     expect(header('gx').classList.contains('tab-layout-group-arrived')).toBe(true);
-    await new Promise((resolve) => setTimeout(resolve, 2100));
+    const deadline = win.performance.now() + 10_000;
+    while (header('gx').classList.contains('tab-layout-group-arrived') && win.performance.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
     expect(header('gx').classList.contains('tab-layout-group-arrived')).toBe(false);
     app._fullRenderSessionTabs();
     expect(header('gx').classList.contains('tab-layout-group-arrived')).toBe(false);
