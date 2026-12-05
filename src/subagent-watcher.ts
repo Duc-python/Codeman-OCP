@@ -867,9 +867,10 @@ export class SubagentWatcher extends EventEmitter {
     const info = this.agentInfo.get(agentId);
     if (!info) return [];
 
-    // Opt-in sidecar (`CODEMAN_RUST_CORE=1`): one batch job for the whole file,
-    // with the last-N limit applied in Rust. Any failure returns null and the
-    // original JS path below runs unchanged.
+    // Auto-enabled sidecar when a staged binary exists (CODEMAN_RUST_CORE=0
+    // opts out): one batch job for the whole file, with the last-N limit
+    // applied in Rust. Any failure returns null and the original JS path below
+    // runs unchanged.
     const rustEntries = await scanTranscriptWithRust<SubagentTranscriptEntry>(info.filePath, limit);
     if (rustEntries) return rustEntries;
 

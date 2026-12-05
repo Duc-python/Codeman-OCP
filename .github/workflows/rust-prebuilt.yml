@@ -1,0 +1,72 @@
+name: Rust sidecar artifacts
+
+# Build the optional codeman-core sidecar on every platform we ship, and keep
+# the binaries as workflow artifacts. This workflow never publishes anything and
+# uses no release secrets; a release or installer can download an artifact and
+# place it at dist/rust/codeman-core (the server auto-enables it).
+on:
+  workflow_dispatch:
+  push:
+    branches: [master, main]
+    paths:
+      - 'crates/codeman-core/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'scripts/build-rust.mjs'
+      - '.github/workflows/rust-prebuilt.yml'
+  pull_request:
+    paths:
+      - 'crates/codeman-core/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'scripts/build-rust.mjs'
+      - '.github/workflows/rust-prebuilt.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-prebuilt-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: codeman-core (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x64
+            os: ubuntu-latest
+          - platform: linux-arm64
+            os: ubuntu-24.04-arm
+          - platform: macos-x64
+            os: macos-15-intel
+          - platform: macos-arm64
+            os: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build and stage sidecar
+        run: node scripts/build-rust.mjs
+
+      - name: Verify staged binary is current
+        run: node scripts/build-rust.mjs --check
+
+      - name: Upload sidecar artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: codeman-core-${{ matrix.platform }}
+          path: dist/rust/*
+          if-no-files-found: error
+          retention-days: 7

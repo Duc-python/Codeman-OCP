@@ -9,7 +9,9 @@
  * `localeCompare` sort exactly.
  *
  * Every failure returns `null`; the route keeps its existing JS walk as the
- * fallback and the flag-off path never reaches this module.
+ * fallback. The shared activation rule in `rust-core.ts` auto-enables this when
+ * a binary is staged and executable, and `CODEMAN_RUST_CORE=0` keeps the JS
+ * path untouched.
  *
  * @module utils/rust-file-walk
  */

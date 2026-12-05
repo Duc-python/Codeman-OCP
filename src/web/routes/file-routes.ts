@@ -1941,11 +1941,12 @@ export function registerFileRoutes(app: FastifyInstance, ctx: SessionPort & Even
     // and maxDepth caps, and reports `truncated` when it stops early.
     if (matcher) {
       const maxMatches = 1000;
-      // Opt-in Rust walk (`CODEMAN_RUST_CORE=1`). It mirrors the BFS below,
-      // including the locale-collated per-folder sort, so the response is
-      // byte-identical. Any failure returns null and the JS walk runs instead.
-      // An outside worktree lists absolute paths, so it stays on the JS path;
-      // a non-numeric `depth` also falls back rather than guessing a cap.
+      // Auto-enabled Rust walk when a staged binary exists (CODEMAN_RUST_CORE=0
+      // opts out). It mirrors the BFS below, including the locale-collated
+      // per-folder sort, so the response is byte-identical. Any failure returns
+      // null and the JS walk runs instead. An outside worktree lists absolute
+      // paths, so it stays on the JS path; a non-numeric `depth` also falls back
+      // rather than guessing a cap.
       if (!walksOutside && Number.isFinite(maxDepth)) {
         const rustWalk = await searchFilesWithRust({
           root: walkRoot,
