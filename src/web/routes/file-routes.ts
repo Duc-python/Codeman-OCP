@@ -28,7 +28,7 @@ import type {
 import { ApiErrorCode, createErrorResponse, getErrorMessage } from '../../types.js';
 import { compileFileQuery } from '../../utils/file-query.js';
 import { searchFilesWithRust } from '../../utils/rust-file-walk.js';
-import { describeUnknownPath, probePathKind } from '../../utils/bounded-path-probe.js';
+import { describeUnknownPath, probePathKind, readdirBounded } from '../../utils/bounded-path-probe.js';
 import { fileStreamManager } from '../../file-stream-manager.js';
 import {
   AUDIO_ATTACHMENT_EXTENSIONS,
@@ -840,6 +840,13 @@ interface WalkCursor {
   more?: boolean;
   /** Its probe answered `unknown`: it may hold anything, so it must not pass for an empty folder. */
   unanswered?: boolean;
+  /**
+   * Search result paths for this folder, carried down from the root instead of
+   * calling `path.relative()` twice per entry. `relativeDir` is against
+   * `workingDir`, `listedDir` against `walkRoot`; both are `''` at their root.
+   */
+  relativeDir?: string;
+  listedDir?: string;
 }
 
 /**
@@ -855,20 +862,26 @@ async function readWalkFolder(
 ): Promise<number> {
   // The walk's root is the session's own folder. Below it any folder can be a mount that stopped
   // answering, and a bulk scan keeps the stall cap (#516): an unbounded readdir there would hold a
-  // threadpool worker for good. `unknown` is never `absent`, so only a folder the filesystem says
-  // is gone drops out quietly: one that did not answer goes on the walk's unfinished list.
-  if (cursor.depth > 1) {
-    const kind = await probePathKind(cursor.dirPath);
-    cursor.unanswered = kind === 'unknown';
-    if (kind !== 'directory') return 0;
-  }
-
+  // threadpool worker for good. `readdirBounded` applies that policy to the readdir itself instead
+  // of a separate stat first, so a healthy folder costs one filesystem call rather than two.
+  // `unknown` is never `absent`, so only a folder the filesystem says is gone drops out quietly:
+  // one that did not answer goes on the walk's unfinished list.
   let read: Dirent[];
-  try {
-    read = await fs.readdir(cursor.dirPath, { withFileTypes: true });
-  } catch {
-    // Can't read directory (permission denied, etc.).
-    return 0;
+  if (cursor.depth > 1) {
+    const result = await readdirBounded(cursor.dirPath);
+    if (result.kind === 'unknown') {
+      cursor.unanswered = true;
+      return 0;
+    }
+    if (result.kind !== 'entries') return 0;
+    read = result.entries;
+  } else {
+    try {
+      read = await fs.readdir(cursor.dirPath, { withFileTypes: true });
+    } catch {
+      // Can't read directory (permission denied, etc.).
+      return 0;
+    }
   }
   const listed = read.filter(isListed).sort((a, b) => {
     if (a.isDirectory() && !b.isDirectory()) return -1;
@@ -1978,7 +1991,9 @@ export function registerFileRoutes(app: FastifyInstance, ctx: SessionPort & Even
       }
 
       const matches: FileTreeNode[] = [];
-      const queue: WalkCursor[] = [{ dirPath: walkRoot, depth: 1, index: 0 }];
+      const queue: WalkCursor[] = [
+        { dirPath: walkRoot, depth: 1, index: 0, relativeDir: relative(workingDir, walkRoot), listedDir: '' },
+      ];
       // Folders the read ceiling kept shut or that did not answer. What was already read still gets its turns.
       const unread: WalkCursor[] = [];
       while (queue.length > 0 && totalFiles + totalDirectories < maxFiles && matches.length < maxMatches) {
@@ -2016,8 +2031,12 @@ export function registerFileRoutes(app: FastifyInstance, ctx: SessionPort & Even
           while (cursor.index < endIndex && totalFiles + totalDirectories < maxFiles && matches.length < maxMatches) {
             const entry = cursor.entries[cursor.index++];
             const fullPath = join(cursor.dirPath, entry.name);
-            const relativePath = walksOutside ? fullPath : relative(workingDir, fullPath);
-            const listedPath = relative(walkRoot, fullPath);
+            const relativePath = walksOutside
+              ? fullPath
+              : cursor.relativeDir
+                ? `${cursor.relativeDir}${sep}${entry.name}`
+                : entry.name;
+            const listedPath = cursor.listedDir ? `${cursor.listedDir}${sep}${entry.name}` : entry.name;
 
             if (entry.isDirectory()) {
               totalDirectories++;
@@ -2025,7 +2044,17 @@ export function registerFileRoutes(app: FastifyInstance, ctx: SessionPort & Even
                 matches.push({ name: entry.name, path: relativePath, type: 'directory' });
               }
               // Queued, not entered: it waits for a later round with every other directory found.
-              queue.push({ dirPath: fullPath, depth: cursor.depth + 1, index: 0 });
+              queue.push({
+                dirPath: fullPath,
+                depth: cursor.depth + 1,
+                index: 0,
+                relativeDir: walksOutside
+                  ? undefined
+                  : cursor.relativeDir
+                    ? `${cursor.relativeDir}${sep}${entry.name}`
+                    : entry.name,
+                listedDir: cursor.listedDir ? `${cursor.listedDir}${sep}${entry.name}` : entry.name,
+              });
             } else {
               totalFiles++;
               if (matcher(entry.name, listedPath)) {

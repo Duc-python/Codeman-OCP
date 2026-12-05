@@ -14,6 +14,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+// These paths do not exist: keep the walk on its mocked JS implementation, never
+// the real staged Rust binary (`CODEMAN_RUST_CORE=1`/auto would ignore the mocks).
+vi.hoisted(() => {
+  process.env.CODEMAN_RUST_CORE = '0';
+});
+
 import { createRouteTestHarness, type RouteTestHarness } from './_route-test-utils.js';
 import { registerFileRoutes } from '../../src/web/routes/file-routes.js';
 
@@ -96,7 +102,8 @@ describe('files endpoint read bounds', () => {
     let workspace: string;
     let deadFolder: string;
     let deadReads: number;
-    let releaseStat: (() => void) | undefined;
+    let releaseReaddir: (() => void) | undefined;
+    let realReaddir: typeof fs.readdir;
 
     beforeEach(() => {
       workspace = mkdtempSync(join(tmpdir(), 'codeman-file-dead-'));
@@ -107,27 +114,23 @@ describe('files endpoint read bounds', () => {
       harness.ctx._session.workingDir = workspace;
 
       deadReads = 0;
-      const never = new Promise<never>(() => {});
-      const realReaddir = fs.readdir.bind(fs);
+      realReaddir = fs.readdir.bind(fs);
       const realStat = fs.stat.bind(fs);
+      vi.spyOn(fs, 'stat').mockImplementation(((path: string) => realStat(path)) as never);
       vi.spyOn(fs, 'readdir').mockImplementation(((path: string, options: never) => {
         if (path !== deadFolder) return realReaddir(path, options);
         deadReads++;
-        return never;
-      }) as never);
-      vi.spyOn(fs, 'stat').mockImplementation(((path: string) => {
-        if (path !== deadFolder) return realStat(path);
-        // Settled in afterEach: the probe calls a path stalled for as long as its stat is pending.
+        // Settled in afterEach: the probe calls the path stalled while its read is pending.
         return new Promise((_resolve, reject) => {
-          releaseStat = () => reject(Object.assign(new Error('gone'), { code: 'EIO' }));
+          releaseReaddir = () => reject(Object.assign(new Error('gone'), { code: 'EIO' }));
         });
       }) as never);
       vi.spyOn(console, 'warn').mockImplementation(() => {});
     });
 
     afterEach(async () => {
-      releaseStat?.();
-      releaseStat = undefined;
+      releaseReaddir?.();
+      releaseReaddir = undefined;
       await new Promise((settled) => setTimeout(settled, 0));
       rmSync(workspace, { recursive: true, force: true });
     });
@@ -140,7 +143,7 @@ describe('files endpoint read bounds', () => {
         }),
       ]);
 
-    it('answers without it, and costs it one stuck stat however often the panel asks', async () => {
+    it('answers without it, and costs it one stuck read however often the panel asks', async () => {
       const first = await deadline(get(''));
 
       // Nothing was read from it, so `children: []` alone would pass it off as an empty folder (#516:
@@ -149,19 +152,24 @@ describe('files endpoint read bounds', () => {
       expect(dead).toEqual({ name: 'z-nas', path: 'z-nas', type: 'directory', children: [], incomplete: true });
       expect(first.truncated).toBe(true);
       expect(first.tree[0].children.map((node: { name: string }) => node.name)).toEqual(['needle.ts']);
-      expect(deadReads).toBe(0);
+      // The dead folder is touched once by the bounded read, never by a stat.
+      expect(deadReads).toBe(1);
 
-      const statCalls = () => vi.mocked(fs.stat).mock.calls.filter(([path]) => path === deadFolder).length;
-      const stats = statCalls();
       const search = await deadline(get('?q=needle'));
       expect(search.matches.map((match: { path: string }) => match.path)).toEqual([join('a-fine', 'needle.ts')]);
       // A hit could be behind it, which is what the search's own `truncated` is for.
       expect(search.truncated).toBe(true);
-      expect(statCalls()).toBe(stats);
-      expect(deadReads).toBe(0);
+      // The one bounded read is the only work the dead folder ever causes; the
+      // path is stalled, so the second listing answers without touching it again.
+      expect(deadReads).toBe(1);
+      expect(vi.mocked(fs.stat).mock.calls.filter(([path]) => path === deadFolder)).toHaveLength(0);
     });
 
     it('leaves a folder alone once the filesystem says it is gone: that is not an unfinished scan', async () => {
+      vi.mocked(fs.readdir).mockImplementation(((path: string, options: never) => {
+        if (path === deadFolder) throw Object.assign(new Error('gone'), { code: 'ENOENT' });
+        return realReaddir(path, options);
+      }) as never);
       vi.mocked(fs.stat).mockImplementation((async (path: string) => {
         if (path === deadFolder) throw Object.assign(new Error('gone'), { code: 'ENOENT' });
         return { size: 1, isDirectory: () => true };

@@ -8,7 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('node:fs/promises', () => ({
-  default: { stat: vi.fn() },
+  default: { stat: vi.fn(), readdir: vi.fn() },
 }));
 
 // The kernel mount table the probe scopes a stall by. `/mnt/nas` and `/mnt/nas b`
@@ -43,15 +43,18 @@ import {
   isNearStalledPath,
   probePath,
   probePathKind,
+  readdirBounded,
   unknownPathReason,
 } from '../src/utils/bounded-path-probe.js';
 import { MAX_STALLED_PATH_PROBES, PATH_PROBE_STALL_CEILING, PATH_PROBE_TIMEOUT_MS } from '../src/config/path-probe.js';
 
 const stat = vi.mocked(fs.stat);
+const readdir = vi.mocked(fs.readdir);
 const dirStats = { isDirectory: () => true } as never;
 const fileStats = { isDirectory: () => false } as never;
 
 let releases: Map<string, () => void>;
+let readdirReleases: Map<string, () => void>;
 let warn: ReturnType<typeof vi.spyOn>;
 
 /**
@@ -68,6 +71,26 @@ function hangOn(paths: string[]): Map<string, () => void> {
   return releases;
 }
 
+const isFile = () => false;
+const entry = (name: string) => ({ name, isDirectory: isFile }) as never;
+const names = (result: { kind: string; entries?: Array<{ name: string }> }) => result.entries?.map((e) => e.name);
+
+/**
+ * Make the first readdir of each given path hang until released (a dead mount);
+ * every later readdir, and every other path, answers one file.
+ */
+function hangReaddir(paths: string[]): Map<string, () => void> {
+  readdir.mockImplementation((path) => {
+    if (!paths.includes(String(path)) || readdirReleases.has(String(path))) {
+      return Promise.resolve([entry('file.txt')]) as never;
+    }
+    return new Promise((resolve) => {
+      readdirReleases.set(String(path), () => resolve([entry('file.txt')]));
+    }) as never;
+  });
+  return readdirReleases;
+}
+
 /** Start probes for `paths` and let them time out, leaving each one stalled. */
 async function stall(paths: string[]): Promise<void> {
   const pending = paths.map((p) => probePath(p));
@@ -78,16 +101,19 @@ async function stall(paths: string[]): Promise<void> {
 beforeEach(() => {
   mounts.table = mounts.default;
   releases = new Map();
+  readdirReleases = new Map();
   warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
 
 afterEach(async () => {
-  // Settle every stalled stat so module state does not leak into the next test.
+  // Settle every stalled call so module state does not leak into the next test.
   releases.forEach((release) => release());
+  readdirReleases.forEach((release) => release());
   if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(0);
   else await new Promise((r) => setTimeout(r, 0));
   vi.useRealTimers();
   stat.mockReset();
+  readdir.mockReset();
   warn.mockRestore();
 });
 
@@ -365,5 +391,63 @@ describe('probePath', () => {
     await probePath('/healthy/two');
     expect(warn).toHaveBeenCalledTimes(1);
     expect(String(warn.mock.calls[0][0])).toMatch(/stalled/i);
+  });
+});
+
+describe('readdirBounded', () => {
+  it('reads a healthy directory with one call, without a stat first', async () => {
+    readdir.mockResolvedValue([entry('a.txt'), entry('b.txt')] as never);
+    const result = await readdirBounded('/healthy/dir');
+    expect(result.kind).toBe('entries');
+    expect(names(result)).toEqual(['a.txt', 'b.txt']);
+    expect(readdir).toHaveBeenCalledTimes(1);
+    expect(stat).not.toHaveBeenCalled();
+  });
+
+  it('classifies a gone directory as absent, and a not-a-directory answer as absent too', async () => {
+    readdir.mockRejectedValue(Object.assign(new Error('gone'), { code: 'ENOENT' }));
+    stat.mockRejectedValue(Object.assign(new Error('gone'), { code: 'ENOENT' }));
+    expect(await readdirBounded('/missing')).toEqual({ kind: 'absent' });
+
+    // A stat that still calls it a directory is the old stat-then-readdir EACCES
+    // case: the probe said directory, the read then failed, the walk skipped it.
+    readdir.mockRejectedValue(Object.assign(new Error('denied'), { code: 'EACCES' }));
+    stat.mockResolvedValue(dirStats);
+    expect(await readdirBounded('/denied')).toEqual({ kind: 'absent' });
+  });
+
+  it('keeps the probe distinction on a read error: a soft mount that gave up is unknown', async () => {
+    readdir.mockRejectedValue(Object.assign(new Error('io'), { code: 'EIO' }));
+    stat.mockRejectedValue(Object.assign(new Error('io'), { code: 'EIO' }));
+    expect(await readdirBounded('/soft-mount')).toEqual({ kind: 'unknown' });
+  });
+
+  it('times out once, then answers the path and its neighbours unknown without another read', async () => {
+    vi.useFakeTimers();
+    hangReaddir(['/dead/dir']);
+    const first = readdirBounded('/dead/dir');
+    await vi.advanceTimersByTimeAsync(PATH_PROBE_TIMEOUT_MS);
+    expect(await first).toEqual({ kind: 'unknown' });
+    expect(readdir).toHaveBeenCalledTimes(1);
+
+    expect(await readdirBounded('/dead/dir')).toEqual({ kind: 'unknown' });
+    expect(await readdirBounded('/dead/dir/child')).toEqual({ kind: 'unknown' });
+    expect(readdir).toHaveBeenCalledTimes(1);
+
+    // Once the mount answers, the path is read again.
+    readdirReleases.get('/dead/dir')!();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(names(await readdirBounded('/dead/dir'))).toEqual(['file.txt']);
+    expect(readdir).toHaveBeenCalledTimes(2);
+  });
+
+  it('shares one readdir between concurrent readers of the same directory', async () => {
+    hangReaddir(['/slow']);
+    const a = readdirBounded('/slow');
+    const b = readdirBounded('/slow');
+    expect(readdir).toHaveBeenCalledTimes(1);
+    readdirReleases.get('/slow')!();
+    expect(names(await a)).toEqual(['file.txt']);
+    expect(names(await b)).toEqual(['file.txt']);
   });
 });

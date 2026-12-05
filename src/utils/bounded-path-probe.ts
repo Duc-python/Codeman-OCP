@@ -53,7 +53,7 @@
  * @module utils/bounded-path-probe
  */
 
-import { readFileSync } from 'node:fs';
+import { readFileSync, type Dirent } from 'node:fs';
 import fs from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
 import { MAX_STALLED_PATH_PROBES, PATH_PROBE_STALL_CEILING, PATH_PROBE_TIMEOUT_MS } from '../config/path-probe.js';
@@ -63,7 +63,19 @@ export type PathProbeState = 'present' | 'absent' | 'unknown';
 /** Like {@link PathProbeState}, with "present" split by whether it is a directory. */
 export type PathProbeKind = 'directory' | 'file' | 'absent' | 'unknown';
 
-const inFlight = new Map<string, Promise<PathProbeKind>>();
+/**
+ * The result of {@link readdirBounded}: either the directory's entries (the
+ * filesystem answered), or the same absent/unknown distinction a probe makes.
+ * There is no `file` here: a walk only asks about directories, and a path that
+ * is not one reads as absent.
+ */
+export type BoundedReaddir = { kind: 'entries'; entries: Dirent[] } | { kind: 'absent' } | { kind: 'unknown' };
+
+/**
+ * In-flight work keyed by operation + absolute path. A stat and a readdir of the
+ * same path are different calls and must not answer for each other.
+ */
+const inFlight = new Map<string, Promise<unknown>>();
 /** Stalled path -> the directory whose subtree is answered "unknown" while it stays stalled. */
 const stalled = new Map<string, string>();
 let capWarned = false;
@@ -138,7 +150,11 @@ function stallScope(abs: string): string {
  * probe was refused for capacity".
  */
 export function isNearStalledPath(path: string): boolean {
-  const abs = resolve(path);
+  return isNearStalledAbs(resolve(path));
+}
+
+/** {@link isNearStalledPath} for an already-resolved absolute path. */
+function isNearStalledAbs(abs: string): boolean {
   for (const scope of stalled.values()) {
     if (isWithin(abs, scope)) return true;
   }
@@ -152,14 +168,22 @@ export interface PathProbeOptions {
 }
 
 /**
- * Probe `path` without letting an unresponsive filesystem block the caller for
- * longer than `PATH_PROBE_TIMEOUT_MS`. Follows symlinks, like `stat()`.
+ * Run one filesystem operation with the probe's stall policy: one in-flight call
+ * per (operation, path), the bulk cap, and a timeout that marks the path stalled
+ * until the call finally settles. `unknown` is returned for a refused, shared or
+ * timed-out call without starting another worker.
  */
-export async function probePathKind(path: string, options: PathProbeOptions = {}): Promise<PathProbeKind> {
-  const abs = resolve(path);
-  if (isNearStalledPath(abs)) return 'unknown';
+async function boundedOperation<T>(
+  abs: string,
+  operation: string,
+  options: PathProbeOptions,
+  start: () => Promise<T>,
+  unknown: T
+): Promise<T> {
+  if (isNearStalledAbs(abs)) return unknown;
 
-  let probe = inFlight.get(abs);
+  const key = `${operation}\0${abs}`;
+  let probe = inFlight.get(key) as Promise<T> | undefined;
   if (!probe) {
     // pastCap lifts the bulk cap, never the ceiling that keeps one worker free.
     if (stalled.size >= (options.pastCap ? PATH_PROBE_STALL_CEILING : MAX_STALLED_PATH_PROBES)) {
@@ -170,13 +194,13 @@ export async function probePathKind(path: string, options: PathProbeOptions = {}
             'not starting new ones until one answers (paths read as unknown meanwhile)'
         );
       }
-      return 'unknown';
+      return unknown;
     }
-    probe = statKind(abs);
+    probe = start();
     const started = probe;
-    inFlight.set(abs, started);
+    inFlight.set(key, started);
     void started.finally(() => {
-      inFlight.delete(abs);
+      inFlight.delete(key);
       stalled.delete(abs);
       if (stalled.size < MAX_STALLED_PATH_PROBES) capWarned = false;
     });
@@ -186,16 +210,16 @@ export async function probePathKind(path: string, options: PathProbeOptions = {}
   try {
     return await Promise.race([
       probe,
-      new Promise<PathProbeKind>((resolveTimeout) => {
+      new Promise<T>((resolveTimeout) => {
         timer = setTimeout(() => {
-          if (inFlight.get(abs) === probe && !stalled.has(abs)) {
+          if (inFlight.get(key) === probe && !stalled.has(abs)) {
             stalled.set(abs, stallScope(abs));
             console.warn(
               `[path-probe] ${abs} did not answer within ${PATH_PROBE_TIMEOUT_MS} ms ` +
                 '(unreachable mount?); treating it and its neighbours as unknown until it does'
             );
           }
-          resolveTimeout('unknown');
+          resolveTimeout(unknown);
         }, PATH_PROBE_TIMEOUT_MS);
         timer.unref?.();
       }),
@@ -203,6 +227,43 @@ export async function probePathKind(path: string, options: PathProbeOptions = {}
   } finally {
     if (timer) clearTimeout(timer);
   }
+}
+
+/**
+ * Probe `path` without letting an unresponsive filesystem block the caller for
+ * longer than `PATH_PROBE_TIMEOUT_MS`. Follows symlinks, like `stat()`.
+ */
+export function probePathKind(path: string, options: PathProbeOptions = {}): Promise<PathProbeKind> {
+  const abs = resolve(path);
+  return boundedOperation<PathProbeKind>(abs, 'stat', options, () => statKind(abs), 'unknown');
+}
+
+/**
+ * Read a directory with the same stall policy as {@link probePathKind}, in one
+ * filesystem call instead of a stat followed by a readdir. A successful readdir
+ * already proves the directory exists and is readable; only an error needs the
+ * probe to tell "gone" from "did not answer", which is the rare path.
+ */
+export function readdirBounded(path: string, options: PathProbeOptions = {}): Promise<BoundedReaddir> {
+  const abs = resolve(path);
+  return boundedOperation<BoundedReaddir>(
+    abs,
+    'readdir',
+    options,
+    async () => {
+      try {
+        return { kind: 'entries', entries: await fs.readdir(abs, { withFileTypes: true }) } as BoundedReaddir;
+      } catch {
+        // A normal readdir error is classified exactly as the old stat-first read
+        // classified it: gone/not-a-directory is absent, a real answer that is not
+        // a directory is absent too, and only "did not answer" stays unknown.
+        return (await probePathKind(abs)) === 'unknown'
+          ? ({ kind: 'unknown' } as BoundedReaddir)
+          : ({ kind: 'absent' } as BoundedReaddir);
+      }
+    },
+    { kind: 'unknown' }
+  );
 }
 
 /**
