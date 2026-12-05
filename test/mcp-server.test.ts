@@ -1,6 +1,6 @@
 /**
  * @fileoverview `codeman mcp` (src/mcp-server.ts): the dual-era MCP protocol core, the
- * ten tools against a recording fake transport, and one end-to-end run of the real
+ * eleven tools against a recording fake transport, and one end-to-end run of the real
  * CLI over stdio against a local fake Codeman.
  *
  * Pinned invariants: no guessed URL (unconfigured = tools answer how to configure, list
@@ -30,6 +30,7 @@ import {
   type McpConfig,
 } from '../src/mcp-server.js';
 import type { ApiRequest, ApiResponse, RequestOptions } from '../src/cli-agent.js';
+import { MAX_MESSAGE_BYTES } from '../src/web/agent-inbox.js';
 
 const MODERN_META = {
   'io.modelcontextprotocol/protocolVersion': '2026-07-28',
@@ -165,7 +166,7 @@ describe('protocol: both eras', () => {
     expect(out[0]).toMatchObject({ id: 4, error: { code: RPC_ERROR.invalidParams } });
   });
 
-  it('lists the same ten tools in a fixed order, decorated for the era', async () => {
+  it('lists the same eleven tools in a fixed order, decorated for the era', async () => {
     const { out, send } = server();
     await send({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
     await send({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: { _meta: MODERN_META } });
@@ -175,6 +176,7 @@ describe('protocol: both eras', () => {
       'list_sessions',
       'start_session',
       'send_prompt',
+      'assign_task',
       'wait_for_session',
       'read_output',
       'read_inbox',
@@ -573,6 +575,140 @@ describe('the tools', () => {
     const { tools } = runner(config(), fakeCodeman(twins));
     expect((await tools.run('read_output', { session_id: 'eeee' })).text).toContain('shorter than 8');
     expect((await tools.run('read_output', { session_id: 'eeeeeeee' })).text).toContain('ambiguous');
+  });
+});
+
+describe('assign_task fan-out', () => {
+  const BRIEF = 'Implement the parser; the full brief is in /tmp/brief.md.';
+
+  function assignmentFake() {
+    return fakeCodeman(undefined, {
+      [`POST /api/v1/sessions/${USERS}/inbox`]: (call) =>
+        ok({ sessionId: USERS, message: { id: 'm1', text: call.body?.text }, pending: 1, unseen: 1 }),
+      [`POST /api/v1/sessions/${CHILD}/inbox`]: (call) =>
+        ok({ sessionId: CHILD, message: { id: 'm2', text: call.body?.text }, pending: 2, unseen: 2 }),
+    });
+  }
+
+  it('posts the brief to each inbox, then sends one fresh prompt per target', async () => {
+    const { tools, calls } = runner(config({ selfId: SELF, allowAnySession: true }), assignmentFake());
+    const result = await tools.run('assign_task', { session_ids: [USERS, CHILD], brief: BRIEF });
+
+    expect(result.isError).toBe(false);
+    expect(result.structured).toEqual({
+      count: 2,
+      assigned: [
+        { session_id: USERS, posted: true, sent: true, pending: 1, unseen: 1 },
+        { session_id: CHILD, posted: true, sent: true, pending: 2, unseen: 2 },
+      ],
+    });
+
+    const posts = calls.filter((c) => c.method === 'POST');
+    expect(posts.map((c) => c.path)).toEqual([
+      `/api/v1/sessions/${USERS}/inbox`,
+      `/api/v1/sessions/${USERS}/input`,
+      `/api/v1/sessions/${CHILD}/inbox`,
+      `/api/v1/sessions/${CHILD}/input`,
+    ]);
+    expect(posts.map((c) => c.body)).toEqual([
+      { text: BRIEF },
+      expect.objectContaining({
+        input: expect.stringContaining('Read your inbox (codeman agent inbox)'),
+        useMux: true,
+        clientId: 'c',
+        seq: 1,
+      }),
+      { text: BRIEF },
+      expect.objectContaining({
+        input: expect.stringContaining('Read your inbox (codeman agent inbox)'),
+        useMux: true,
+        clientId: 'c',
+        seq: 2,
+      }),
+    ]);
+    // The default prompt names the caller's 8-character id for the report.
+    expect((posts[1].body as { input: string }).input).toContain('post a report to aaaaaaaa.');
+  });
+
+  it('post_only stores the brief and starts no turn', async () => {
+    const { tools, calls } = runner(config({ selfId: SELF, allowAnySession: true }), assignmentFake());
+    const result = await tools.run('assign_task', { session_ids: [USERS, CHILD], brief: BRIEF, post_only: true });
+
+    expect(result.structured).toMatchObject({
+      count: 2,
+      assigned: [
+        { session_id: USERS, posted: true, sent: false, pending: 1, unseen: 1 },
+        { session_id: CHILD, posted: true, sent: false, pending: 2, unseen: 2 },
+      ],
+    });
+    const posts = calls.filter((c) => c.method === 'POST');
+    expect(posts.map((c) => c.path)).toEqual([`/api/v1/sessions/${USERS}/inbox`, `/api/v1/sessions/${CHILD}/inbox`]);
+  });
+
+  it('reports one unresolvable target without stopping the rest', async () => {
+    const { tools, calls } = runner(config({ selfId: SELF, allowAnySession: true }), assignmentFake());
+    const result = await tools.run('assign_task', { session_ids: [USERS, 'eeeeeeee', CHILD], brief: BRIEF });
+
+    const assigned = result.structured?.assigned as Array<Record<string, unknown>>;
+    expect(result.structured?.count).toBe(3);
+    expect(assigned[0]).toMatchObject({ session_id: USERS, posted: true, sent: true });
+    expect(assigned[1]).toMatchObject({ session_id: 'eeeeeeee', posted: false, sent: false });
+    expect(String(assigned[1].error)).toContain('No session eeeeeeee');
+    expect(assigned[2]).toMatchObject({ session_id: CHILD, posted: true, sent: true });
+
+    const posts = calls.filter((c) => c.method === 'POST');
+    expect(posts.map((c) => c.path)).toEqual([
+      `/api/v1/sessions/${USERS}/inbox`,
+      `/api/v1/sessions/${USERS}/input`,
+      `/api/v1/sessions/${CHILD}/inbox`,
+      `/api/v1/sessions/${CHILD}/input`,
+    ]);
+  });
+
+  it('refuses an oversize brief and a multi-line prompt before any request', async () => {
+    const { tools, calls } = runner(config({ selfId: SELF, allowAnySession: true }), assignmentFake());
+
+    const oversize = await tools.run('assign_task', {
+      session_ids: [USERS],
+      brief: 'x'.repeat(MAX_MESSAGE_BYTES + 1),
+    });
+    expect(oversize.isError).toBe(true);
+    expect(oversize.text).toContain(String(MAX_MESSAGE_BYTES));
+
+    const multiline = await tools.run('assign_task', {
+      session_ids: [USERS],
+      brief: BRIEF,
+      prompt: 'line one\nline two',
+    });
+    expect(multiline.isError).toBe(true);
+    expect(multiline.text).toContain('single line');
+    expect(calls).toEqual([]);
+  });
+
+  it('keeps posted=true when the brief landed but the prompt did not', async () => {
+    const fake = fakeCodeman(undefined, {
+      [`POST /api/v1/sessions/${USERS}/inbox`]: () => ok({ sessionId: USERS, pending: 1, unseen: 1 }),
+      [`POST /api/v1/sessions/${USERS}/input`]: () => ok({ delivered: false }),
+    });
+    const { tools, calls } = runner(config({ selfId: SELF, allowAnySession: true }), fake);
+    const result = await tools.run('assign_task', { session_ids: [USERS], brief: BRIEF });
+
+    expect(result.isError).toBe(false);
+    const assigned = result.structured?.assigned as Array<Record<string, unknown>>;
+    expect(assigned[0]).toMatchObject({ session_id: USERS, posted: true, sent: false, pending: 1, unseen: 1 });
+    expect(String(assigned[0].error)).toContain('not delivered');
+    expect(calls.some((c) => c.method === 'POST' && c.path === `/api/v1/sessions/${USERS}/inbox`)).toBe(true);
+  });
+
+  it('refuses the calling session and still assigns the other targets', async () => {
+    const { tools, calls } = runner(config({ selfId: SELF, allowAnySession: true }), assignmentFake());
+    const result = await tools.run('assign_task', { session_ids: [SELF, USERS], brief: BRIEF });
+
+    const assigned = result.structured?.assigned as Array<Record<string, unknown>>;
+    expect(assigned[0]).toMatchObject({ session_id: SELF, posted: false, sent: false });
+    expect(String(assigned[0].error)).toContain('that is me');
+    expect(assigned[1]).toMatchObject({ session_id: USERS, posted: true, sent: true });
+    expect(calls.some((c) => c.method === 'POST' && c.path.startsWith(`/api/v1/sessions/${SELF}`))).toBe(false);
   });
 });
 

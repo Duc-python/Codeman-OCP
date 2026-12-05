@@ -53,6 +53,7 @@ import {
 import { credentialsFrom, readCodemanEnvFile } from './codeman-credentials.js';
 import { listClis } from './config/cli-registry/registry.js';
 import { getErrorMessage } from './types.js';
+import { MAX_MESSAGE_BYTES } from './web/agent-inbox.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Protocol constants
@@ -102,7 +103,9 @@ const SERVER_INSTRUCTIONS =
   'and delete_session for every worker you started. Sessions you did not start can be listed and read but not ' +
   'prompted, interrupted or deleted, unless the user started this server with --allow-any-session. ' +
   'Check read_inbox at the start of a task and before reporting done; post_message leaves mail for another ' +
-  'session without typing into its pane, and ack_inbox clears what you handled.';
+  'session without typing into its pane, and ack_inbox clears what you handled. ' +
+  'assign_task fans one brief out to several sessions: it stores the brief in each inbox, then starts each turn ' +
+  'with a one-line prompt (post_only stores without starting a turn).';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Configuration
@@ -267,6 +270,50 @@ export function buildToolDefinitions(modes: readonly string[]): ToolDefinition[]
           timeout_ms: timeoutProperty,
         },
         required: ['session_id', 'text'],
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    },
+    {
+      name: 'assign_task',
+      title: 'Assign one task to several sessions',
+      description:
+        'Fan one durable brief out to several sessions: stores the same brief in each inbox, then sends a ' +
+        'one-line prompt that starts each turn (set post_only to store only). The brief remains until each ' +
+        'receiver acks it, so a failed prompt never loses the task. Returns one entry per target with posted, ' +
+        'sent, pending, unseen and an error for that target; one bad target does not stop the rest.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          session_ids: {
+            type: 'array',
+            items: {
+              type: 'string',
+              minLength: MIN_ID_PREFIX_LENGTH,
+              description: 'Session id from list_sessions or start_session (the full id, or its first 8 characters).',
+            },
+            minItems: 1,
+            description: 'Target sessions, full ids or unique 8-character prefixes.',
+          },
+          brief: {
+            type: 'string',
+            minLength: 1,
+            maxLength: MAX_MESSAGE_BYTES,
+            description: `The assignment text stored in every target inbox (at most ${MAX_MESSAGE_BYTES} UTF-8 bytes).`,
+          },
+          prompt: {
+            type: 'string',
+            minLength: 1,
+            description:
+              'Optional one-line prompt sent after the brief is stored. Defaults to asking the worker to read its inbox and execute, then report to the caller.',
+          },
+          post_only: {
+            type: 'boolean',
+            default: false,
+            description: 'Store the brief without starting a turn (default false).',
+          },
+        },
+        required: ['session_ids', 'brief'],
         additionalProperties: false,
       },
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
@@ -823,6 +870,149 @@ export function createToolRunner(deps: ToolRunnerDeps) {
         result.note = 'Still working: call wait_for_session to keep waiting.';
       }
       return structuredResult(result);
+    },
+
+    async assign_task(args, signal) {
+      const rawIds = args.session_ids;
+      if (!Array.isArray(rawIds) || rawIds.length === 0) {
+        throw new ToolError('session_ids must be a non-empty array of session ids');
+      }
+      const ids = rawIds.map((value) => {
+        if (typeof value !== 'string' || value.length === 0) {
+          throw new ToolError('session_ids entries must be non-empty strings');
+        }
+        if (value.length < MIN_ID_PREFIX_LENGTH) {
+          throw new ToolError(
+            `session_ids entry "${value}" is shorter than ${MIN_ID_PREFIX_LENGTH} characters — use the 8-character id`
+          );
+        }
+        return value;
+      });
+      // Validate the whole delivery before the first request: a fan-out that posts a
+      // brief and only then discovers a bad prompt leaves a task nobody was told about.
+      const brief = readString(args, 'brief', { required: true })!;
+      if (brief.trim().length === 0) throw new ToolError('brief must not be empty');
+      const briefBytes = Buffer.byteLength(brief, 'utf8');
+      if (briefBytes > MAX_MESSAGE_BYTES) {
+        throw new ToolError(
+          `brief is ${briefBytes} bytes; the inbox accepts at most ${MAX_MESSAGE_BYTES} — trim it or post a path to it`
+        );
+      }
+      const reporter = config.selfId ? config.selfId.slice(0, 8) : 'the lead';
+      const prompt =
+        readString(args, 'prompt') ??
+        `Read your inbox (codeman agent inbox) and execute the assignment now; when done, post a report to ${reporter}.`;
+      const refusal = inputRefusal(prompt);
+      if (refusal) throw new ToolError(`the assignment prompt ${refusal.replace(/^refusing: /, '')}`);
+      const postOnly = readBool(args, 'post_only', false);
+
+      const assigned: Array<{
+        session_id: string;
+        posted: boolean;
+        sent: boolean;
+        pending?: number;
+        unseen?: number;
+        error?: string;
+      }> = [];
+
+      for (const raw of ids) {
+        let row: SessionRow;
+        try {
+          row = await findSession(raw, signal);
+        } catch (err) {
+          if (signal?.aborted || !(err instanceof ToolError)) throw err;
+          assigned.push({ session_id: raw, posted: false, sent: false, error: err.message });
+          continue;
+        }
+        if (isSelf(row.id)) {
+          assigned.push({ session_id: row.id, posted: false, sent: false, error: 'refusing: that is me' });
+          continue;
+        }
+        try {
+          guardControl(row, 'assign');
+        } catch (err) {
+          if (signal?.aborted || !(err instanceof ToolError)) throw err;
+          assigned.push({ session_id: row.id, posted: false, sent: false, error: err.message });
+          continue;
+        }
+
+        let post: ApiResponse;
+        try {
+          post = await call(
+            {
+              method: 'POST',
+              path: `/api/v1/sessions/${encodeURIComponent(row.id)}/inbox`,
+              body: { text: brief },
+            },
+            signal
+          );
+        } catch (err) {
+          if (signal?.aborted || !(err instanceof ToolError)) throw err;
+          assigned.push({ session_id: row.id, posted: false, sent: false, error: err.message });
+          continue;
+        }
+        if (!post.json?.success) {
+          assigned.push({ session_id: row.id, posted: false, sent: false, error: describeFailure(post) });
+          continue;
+        }
+        const postData = post.json.data as { pending?: number; unseen?: number } | undefined;
+        if (postOnly) {
+          assigned.push({
+            session_id: row.id,
+            posted: true,
+            sent: false,
+            pending: postData?.pending,
+            unseen: postData?.unseen,
+          });
+          continue;
+        }
+
+        let send: ApiResponse;
+        try {
+          send = await call(
+            {
+              method: 'POST',
+              path: `/api/v1/sessions/${encodeURIComponent(row.id)}/input`,
+              body: buildSendBody(prompt, { enter: true, clientId: deps.clientId, seq: nextSeq() }),
+            },
+            signal
+          );
+        } catch (err) {
+          if (signal?.aborted || !(err instanceof ToolError)) throw err;
+          assigned.push({
+            session_id: row.id,
+            posted: true,
+            sent: false,
+            pending: postData?.pending,
+            unseen: postData?.unseen,
+            error: err.message,
+          });
+          continue;
+        }
+        const sendData = send.json?.data as
+          | { delivered?: boolean; duplicate?: boolean; buffered?: boolean; dropped?: boolean }
+          | undefined;
+        const sent =
+          Boolean(send.json?.success) && !sendData?.dropped && !sendData?.duplicate && sendData?.delivered !== false;
+        assigned.push({
+          session_id: row.id,
+          posted: true,
+          sent,
+          pending: postData?.pending,
+          unseen: postData?.unseen,
+          ...(sent
+            ? {}
+            : {
+                error: send.json?.success
+                  ? sendData?.duplicate
+                    ? 'the prompt was a duplicate; nothing was typed (retry with a fresh call)'
+                    : 'the prompt was not delivered (pane exited or the host is asleep without buffering)'
+                  : describeFailure(send),
+              }),
+        });
+      }
+
+      return structuredResult({ count: assigned.length, assigned });
     },
 
     async wait_for_session(args, signal) {

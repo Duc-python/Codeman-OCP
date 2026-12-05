@@ -139,8 +139,8 @@ The full reference ships with the skill as
 `codeman mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server, so any MCP
 client (Claude Code, Claude Desktop, Codex, Gemini CLI, Cursor) can drive Codeman, from
 inside a Codeman session or from an assistant on your desktop. It is a client of the same
-HTTP API, with ten tools: `list_sessions`, `start_session`, `send_prompt`,
-`wait_for_session`, `read_output`, `read_inbox`, `post_message`, `ack_inbox`,
+HTTP API, with eleven tools: `list_sessions`, `start_session`, `send_prompt`,
+`assign_task`, `wait_for_session`, `read_output`, `read_inbox`, `post_message`, `ack_inbox`,
 `interrupt_session` and `delete_session`.
 
 ```bash
