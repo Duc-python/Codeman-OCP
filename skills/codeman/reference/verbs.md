@@ -789,11 +789,20 @@ are idle and can block, park on `inbox --wait`; an MCP client can call `read_inb
 
 ```bash
 codeman agent post "$WORKER" "$(cat task.md)"   # ONE quoted argument; prints pending/unseen
+codeman agent assign "$W1" "$W2" --file task.md # SAME brief to several workers: store, then start each turn
+codeman agent assign "$W1" "$W2" --post-only    # store only; no turn starts
 codeman agent inbox --wait --timeout 300000     # your own inbox; blocks while nothing is new
 codeman agent ack <id> [<id>…]                  # remove what you handled, by the full id inbox printed
 codeman agent inbox "$WORKER"                   # peek at someone else's: marks nothing
 codeman agent ls                                # INBOX column: pending (new), parked
 ```
+
+**Assign is the durable fan-out.** A lead with a brief for several workers should not
+loop `send` by hand: `assign` posts the SAME brief into every inbox first, then sends
+one prompt that starts the turn. A target that cannot be resolved is reported without
+stopping the rest, and a brief whose prompt never lands is still in the inbox. The
+brief is capped at 16 KiB (the inbox message cap); put anything longer in the
+workspace and name its path in the brief.
 
 The same over HTTP: `POST /api/v1/sessions/:id/inbox {"text":…}`, `GET
 /api/v1/sessions/:id/inbox?wait=<ms>`, `POST /api/v1/sessions/:id/inbox/ack {"ids":[…]}`,

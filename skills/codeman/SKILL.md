@@ -30,7 +30,9 @@ sessions.
 sessions can leave you messages with `codeman agent post`; they wait until you read
 and ack them. `codeman agent inbox --json` is the fast read, and
 `codeman agent inbox --wait --timeout <ms>` blocks while you are idle. With the
-`codeman` MCP server, `read_inbox` and `ack_inbox` do the same.
+`codeman` MCP server, `read_inbox` and `ack_inbox` do the same. When you are the
+lead, fan out one brief with `codeman agent assign <id…> --file brief.md`: it stores
+the brief in each inbox, then starts each turn, so a lost prompt never loses the task.
 
 **Read as far as your job needs and no further.** §0 is the bootstrap, run once. §1 is
 the whole fast path: spawn N workers, task them, collect answers. **If §1 covers your

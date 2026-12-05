@@ -782,13 +782,27 @@ reads when it is ready. Use it for results a worker hands back, for a follow-up 
 busy worker should pick up after its current one, and for anything longer than one
 composer line. Use `send` when you want a turn to start now.
 
+**Check your own inbox at the start of every task and before you report done.** It is
+cheap (`inbox --json`), and mail from another agent is easy to miss otherwise. When you
+are idle and can block, park on `inbox --wait`; an MCP client can call `read_inbox` with
+`wait_ms` instead.
+
 ```bash
 codeman agent post "$WORKER" "$(cat task.md)"   # ONE quoted argument; prints pending/unseen
+codeman agent assign "$W1" "$W2" --file task.md # SAME brief to several workers: store, then start each turn
+codeman agent assign "$W1" "$W2" --post-only    # store only; no turn starts
 codeman agent inbox --wait --timeout 300000     # your own inbox; blocks while nothing is new
 codeman agent ack <id> [<id>…]                  # remove what you handled, by the full id inbox printed
 codeman agent inbox "$WORKER"                   # peek at someone else's: marks nothing
 codeman agent ls                                # INBOX column: pending (new), parked
 ```
+
+**Assign is the durable fan-out.** A lead with a brief for several workers should not
+loop `send` by hand: `assign` posts the SAME brief into every inbox first, then sends
+one prompt that starts the turn. A target that cannot be resolved is reported without
+stopping the rest, and a brief whose prompt never lands is still in the inbox. The
+brief is capped at 16 KiB (the inbox message cap); put anything longer in the
+workspace and name its path in the brief.
 
 The same over HTTP: `POST /api/v1/sessions/:id/inbox {"text":…}`, `GET
 /api/v1/sessions/:id/inbox?wait=<ms>`, `POST /api/v1/sessions/:id/inbox/ack {"ids":[…]}`,
@@ -816,9 +830,10 @@ Rules that matter:
 - **Full means refused.** 200 messages or 512 KiB per inbox, 16 KiB per message. A full
   inbox answers 409 and stores nothing; the oldest is never dropped. Messages expire 12
   hours after they were posted.
-- **Nobody is woken.** An idle receiver does not look at its inbox by itself, and the
-  server never types into its pane. When `ls` shows a worker idle with unread mail and
-  not parked, `send` it one line ("read your inbox: `codeman agent inbox`").
+- **Nobody is woken automatically.** The server never types into a receiver's pane, so
+  an idle agent only sees mail if it checks. Check at task start, park on `inbox --wait`
+  when idle, or call the MCP `read_inbox` tool. When `ls` shows a worker idle with unread
+  mail and not parked, `send` it one line ("read your inbox: `codeman agent inbox`").
 - **Lifetime.** An inbox goes with its session on delete. A server restart empties all
   inboxes unless the user turned on *Keep agent inbox across restarts* in Settings.
 

@@ -26,6 +26,14 @@ You are an agent running inside a Codeman-managed terminal session. Codeman is t
 server that spawned you; its HTTP API can start, prompt, watch, and delete other
 sessions.
 
+**Check your inbox at the start of a task and before you report done.** Other
+sessions can leave you messages with `codeman agent post`; they wait until you read
+and ack them. `codeman agent inbox --json` is the fast read, and
+`codeman agent inbox --wait --timeout <ms>` blocks while you are idle. With the
+`codeman` MCP server, `read_inbox` and `ack_inbox` do the same. When you are the
+lead, fan out one brief with `codeman agent assign <id…> --file brief.md`: it stores
+the brief in each inbox, then starts each turn, so a lost prompt never loses the task.
+
 **Read as far as your job needs and no further.** §0 is the bootstrap, run once. §1 is
 the whole fast path: spawn N workers, task them, collect answers. **If §1 covers your
 job, run it and stop there.** The sections after it are for jobs it does not cover, and
@@ -1036,7 +1044,7 @@ One row per job. Acting on this table alone is correct; the §5 links are the de
 | find yourself, list what exists | `GET /api/v1/sessions`, match your `$SELF` by **prefix** | [§5.11](reference/verbs.md#511-list-and-find-yourself) |
 | read or record what the user wants | `GET/PUT .../intent`, and `POST .../readmymind` to predict | [§5.12](reference/verbs.md#512-read-my-mind) |
 | talk to a claude worker directly | `ListAgents` / `SendMessage`, when the feature is on at both ends | [§5.13](reference/verbs.md#513-messaging-claude-workers) |
-| leave a message a session reads when it is ready, any mode, multi-line | `codeman agent post <id> "…"` (`POST .../inbox`). Nothing is typed into its pane and no turn starts; the receiver reads with `codeman agent inbox --wait` and removes with `codeman agent ack <id>`. An idle receiver never looks on its own: `codeman agent ls` shows unread mail, then `send` it one line | [§5.15](reference/verbs.md#515-agent-inbox) |
+| leave a message a session reads when it is ready, any mode, multi-line | `codeman agent post <id> "…"` (`POST .../inbox`). Nothing is typed into its pane and no turn starts; the receiver reads with `codeman agent inbox --wait` and removes with `codeman agent ack <id>`. Check your inbox at the start of every task; if you are idle and can wait, run `inbox --wait`. `codeman agent ls` shows unread mail, and `send` one line wakes a receiver that is not polling | [§5.15](reference/verbs.md#515-agent-inbox) |
 | clean up | `delete_session "$SID"` per id you created. Case directories and git worktrees are **not** removed with it; `GET /api/v1/cases/agent-created` lists the scratch case dirs your spawns left behind, for you to report | [§5.14](reference/verbs.md#514-clean-up) |
 
 ## 3. Rules digest
