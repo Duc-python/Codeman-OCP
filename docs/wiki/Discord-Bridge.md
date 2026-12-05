@@ -25,7 +25,7 @@ and it works when you are away from your network.
 ## Set it up
 
 The full least-privilege walkthrough (private server, bot, the exact permissions, IDs, token
-handling) is in [docs/discord-bridge.md](https://github.com/Ark0N/Codeman/blob/master/docs/discord-bridge.md).
+handling) is in [docs/discord-bridge.md](https://github.com/Duc-python/Codeman-OCP/blob/master/docs/discord-bridge.md).
 In short:
 
 1. Make a private Discord server with one text channel, and copy the server, channel and your user IDs.

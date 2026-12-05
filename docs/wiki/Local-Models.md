@@ -111,5 +111,5 @@ Good to know before you rely on it:
 
 More detail: [A model that runs on this Mac](Custom-Model-Endpoints#a-model-that-runs-on-this-mac)
 for how it relates to your own model servers, and
-[`docs/local-models.md`](https://github.com/Ark0N/Codeman/blob/master/docs/local-models.md)
+[`docs/local-models.md`](https://github.com/Duc-python/Codeman-OCP/blob/master/docs/local-models.md)
 for how it works inside.

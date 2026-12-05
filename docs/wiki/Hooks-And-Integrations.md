@@ -91,12 +91,12 @@ in a case, as long as you leave Codeman's marker-owned block alone.
 ## Publishing an integration
 
 There is no registry to submit to. Share it in
-[Show and tell](https://github.com/Ark0N/Codeman/discussions/300), and if it needs a change
+[Show and tell](https://github.com/Duc-python/Codeman-OCP/discussions/300), and if it needs a change
 in Codeman to work properly, open an issue or a Discussion first.
 
 ## Read next
 
 - [HTTP API](HTTP-API) - the endpoint map and envelope.
 - [Driving Codeman From An Agent](Driving-Codeman-From-An-Agent) - the agent-facing path.
-- [`docs/extending-codeman.md`](https://github.com/Ark0N/Codeman/blob/master/docs/extending-codeman.md) - the seams in full, with examples.
-- [`docs/claude-code-hooks-reference.md`](https://github.com/Ark0N/Codeman/blob/master/docs/claude-code-hooks-reference.md) - upstream hook semantics.
+- [`docs/extending-codeman.md`](https://github.com/Duc-python/Codeman-OCP/blob/master/docs/extending-codeman.md) - the seams in full, with examples.
+- [`docs/claude-code-hooks-reference.md`](https://github.com/Duc-python/Codeman-OCP/blob/master/docs/claude-code-hooks-reference.md) - upstream hook semantics.

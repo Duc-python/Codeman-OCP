@@ -5,7 +5,7 @@ attention has gone into, because checking on an agent from a bus is the thing th
 is for.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Ark0N/Codeman/master/docs/screenshots/mobile-session-keyboard-20260727.png" alt="Answering an agent prompt on a phone" width="300">
+  <img src="https://raw.githubusercontent.com/Duc-python/Codeman-OCP/master/docs/screenshots/mobile-session-keyboard-20260727.png" alt="Answering an agent prompt on a phone" width="300">
 </p>
 
 ## Getting there

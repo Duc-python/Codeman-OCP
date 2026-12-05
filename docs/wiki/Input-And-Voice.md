@@ -42,7 +42,7 @@ On touch devices, keystrokes are painted in the terminal immediately and sent wh
 Enter, instead of waiting for each character to round-trip to the server and back. Over a
 mobile connection that is the difference between usable and not.
 
-![Zero-lag input](https://raw.githubusercontent.com/Ark0N/Codeman/master/docs/images/zerolag-demo-20260728.gif)
+![Zero-lag input](https://raw.githubusercontent.com/Duc-python/Codeman-OCP/master/docs/images/zerolag-demo-20260728.gif)
 
 The consequence to remember: **text on screen has not necessarily reached the agent yet.**
 It is flushed on Enter. If a prompt appears to have been ignored, press Enter, or the phone
@@ -153,7 +153,7 @@ Where the data lives: the profile is keyed by owner and the resolved working dir
 it survives `/clear` and respawns. Prompts can contain secrets, so the store is written
 0600 and is deliberately excluded from cross-session search.
 
-Guide: [`docs/readmymind.md`](https://github.com/Ark0N/Codeman/blob/master/docs/readmymind.md).
+Guide: [`docs/readmymind.md`](https://github.com/Duc-python/Codeman-OCP/blob/master/docs/readmymind.md).
 
 ## Programmatic input
 

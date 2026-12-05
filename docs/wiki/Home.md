@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Ark0N/Codeman/master/docs/images/codeman-title.svg" alt="Codeman" height="56">
+  <img src="https://raw.githubusercontent.com/Duc-python/Codeman-OCP/master/docs/images/codeman-title.svg" alt="Codeman" height="56">
 </p>
 
 <h3 align="center">Mission control for AI coding agents</h3>
@@ -11,12 +11,12 @@ working while you are away from the keyboard: it re-prompts idle agents, resumes
 subscription limit resets, runs jobs on a schedule, and shows every background subagent
 live.
 
-This wiki is the manual. The [README](https://github.com/Ark0N/Codeman) is the overview,
+This wiki is the manual. The [README](https://github.com/Duc-python/Codeman-OCP) is the overview,
 and the deep internals live in
-[`docs/`](https://github.com/Ark0N/Codeman/tree/master/docs).
+[`docs/`](https://github.com/Duc-python/Codeman-OCP/tree/master/docs).
 
 ```bash
-curl -fsSL https://getcodeman.com/install | bash
+curl -fsSL https://raw.githubusercontent.com/Duc-python/Codeman-OCP/master/install.sh | bash
 codeman web    # then open http://localhost:3000
 ```
 
@@ -138,7 +138,7 @@ machine.
 
 ## Getting help
 
-- **Questions and setup help**: [Discussions](https://github.com/Ark0N/Codeman/discussions), especially [Q&A](https://github.com/Ark0N/Codeman/discussions/categories/q-a).
-- **Bugs**: [Issues](https://github.com/Ark0N/Codeman/issues). Include your OS, install method, browser, and which CLI the session was running.
-- **Ideas and roadmap**: [Ideas](https://github.com/Ark0N/Codeman/discussions/categories/ideas).
-- **Security**: never a public issue. See [SECURITY.md](https://github.com/Ark0N/Codeman/blob/master/.github/SECURITY.md).
+- **Questions and setup help**: [Discussions](https://github.com/Duc-python/Codeman-OCP/discussions), especially [Q&A](https://github.com/Duc-python/Codeman-OCP/discussions/categories/q-a).
+- **Bugs**: [Issues](https://github.com/Duc-python/Codeman-OCP/issues). Include your OS, install method, browser, and which CLI the session was running.
+- **Ideas and roadmap**: [Ideas](https://github.com/Duc-python/Codeman-OCP/discussions/categories/ideas).
+- **Security**: never a public issue. See [SECURITY.md](https://github.com/Duc-python/Codeman-OCP/blob/master/.github/SECURITY.md).

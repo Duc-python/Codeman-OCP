@@ -129,7 +129,7 @@ folder you choose yourself can move them somewhere less private; admin only in m
 ## Reporting a vulnerability
 
 **Never in a public issue.**
-[SECURITY.md](https://github.com/Ark0N/Codeman/blob/master/.github/SECURITY.md) has the
+[SECURITY.md](https://github.com/Duc-python/Codeman-OCP/blob/master/.github/SECURITY.md) has the
 private disclosure process and the current list of known limitations.
 
 ## Read next
@@ -137,4 +137,4 @@ private disclosure process and the current list of known limitations.
 - [Remote Access](Remote-Access) - the safe ways to expose it.
 - [Multi-User Mode](Multi-User-Mode) - what it does and does not separate.
 - [Docker Cases](Docker-Cases) - real isolation for untrusted work.
-- [`docs/security-architecture.md`](https://github.com/Ark0N/Codeman/blob/master/docs/security-architecture.md) - the complete model.
+- [`docs/security-architecture.md`](https://github.com/Duc-python/Codeman-OCP/blob/master/docs/security-architecture.md) - the complete model.

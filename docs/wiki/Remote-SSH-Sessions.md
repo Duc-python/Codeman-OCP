@@ -122,4 +122,4 @@ Codeman does not store SSH passwords. Use keys, as you would for any other autom
 - [Core Concepts](Core-Concepts) - overlays versus run modes.
 - [Docker Cases](Docker-Cases) - the other overlay.
 - [Security](Security) - the wider model.
-- [`docs/remote-sessions.md`](https://github.com/Ark0N/Codeman/blob/master/docs/remote-sessions.md) - the full design.
+- [`docs/remote-sessions.md`](https://github.com/Duc-python/Codeman-OCP/blob/master/docs/remote-sessions.md) - the full design.

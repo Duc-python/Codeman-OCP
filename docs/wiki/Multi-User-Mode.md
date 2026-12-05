@@ -66,7 +66,7 @@ There is one set of server settings (`~/.codeman/settings.json`) for everyone: t
 switches, the run mode, respawn presets, the case order, the Cloudflare tunnel, the default
 models. Every user can **read** them, but only an **admin** can change them. For a regular
 user the settings write routes answer `403 FORBIDDEN` (see the
-[HTTP API](HTTP-API) and [`docs/api-reference.md`](https://github.com/Ark0N/Codeman/blob/master/docs/api-reference.md)).
+[HTTP API](HTTP-API) and [`docs/api-reference.md`](https://github.com/Duc-python/Codeman-OCP/blob/master/docs/api-reference.md)).
 A regular user reads them without what is the admin's: the Deepgram key an admin saved for
 voice dictation, and the admin's case names (case order, last used case).
 
@@ -125,7 +125,7 @@ account: the username must name an existing, enabled user, or the request gets `
 
 **Experimental.** The settings, the two headers and the `viaTrustedProxy` field of
 `GET /api/me` may still change (see
-[`docs/versioning-policy.md`](https://github.com/Ark0N/Codeman/blob/master/docs/versioning-policy.md)).
+[`docs/versioning-policy.md`](https://github.com/Duc-python/Codeman-OCP/blob/master/docs/versioning-policy.md)).
 
 "Trusted proxy" here means only this sign-in. It does not make Codeman read
 `X-Forwarded-For` or any other forwarded address: the client address stays the address of
@@ -147,7 +147,7 @@ Codeman believes them only from a loopback connection (`127.0.0.1`, `::1` or
 `::ffff:127.0.0.1`) with the matching secret, so keep Codeman bound to `127.0.0.1` and the
 proxy on the same host. It removes both headers from
 every request before anything else sees them. The exact rules are in
-[`docs/security-architecture.md` §10a](https://github.com/Ark0N/Codeman/blob/master/docs/security-architecture.md).
+[`docs/security-architecture.md` §10a](https://github.com/Duc-python/Codeman-OCP/blob/master/docs/security-architecture.md).
 
 The secret keeps other local processes from claiming an identity. It does not protect
 against anything that runs as Codeman's own OS account, which includes every agent session:
@@ -490,4 +490,4 @@ out (`/oauth2/sign_out`) and in again.
 
 - [Security](Security) - where this fits in the model, and what it does not cover.
 - [Docker Cases](Docker-Cases) - the isolation story that actually isolates.
-- [`docs/multi-user-plan.md`](https://github.com/Ark0N/Codeman/blob/master/docs/multi-user-plan.md) - the design.
+- [`docs/multi-user-plan.md`](https://github.com/Duc-python/Codeman-OCP/blob/master/docs/multi-user-plan.md) - the design.

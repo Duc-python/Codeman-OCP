@@ -47,7 +47,7 @@ const SCRIPT: &str = r#"if command -v codeman >/dev/null 2>&1; then exec codeman
 if [ -f "$HOME/.codeman/app/dist/index.js" ] && command -v node >/dev/null 2>&1; then
   exec node "$HOME/.codeman/app/dist/index.js" "$@"
 fi
-echo "Could not find the codeman command or ~/.codeman/app. Install Codeman first: https://github.com/Ark0N/Codeman#install" >&2
+echo "Could not find the codeman command or ~/.codeman/app. Install Codeman-OCP first: https://github.com/Duc-python/Codeman-OCP#readme" >&2
 exit 127"#;
 
 /// Bracket the environment a non-POSIX login shell prints, so whatever its

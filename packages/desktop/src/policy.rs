@@ -2016,7 +2016,7 @@ mod tests {
 
     #[test]
     fn external_urls_are_http_only() {
-        assert!(external_url("https://github.com/Ark0N/Codeman").is_some());
+        assert!(external_url("https://github.com/Duc-python/Codeman-OCP").is_some());
         assert!(external_url("file:///Applications/Calculator.app").is_none());
         assert!(external_url("codemanapp://localhost/").is_none());
         assert!(external_url("vscode://file/x").is_none());

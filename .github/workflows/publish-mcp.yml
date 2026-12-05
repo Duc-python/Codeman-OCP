@@ -5,7 +5,7 @@ name: Publish to the MCP registry
 # after a failed run for example: gh workflow run publish-mcp.yml
 #
 # No secret and no browser login: the registry takes this repository's GitHub Actions OIDC
-# token as proof of the io.github.Ark0N/ namespace. That id-token right is why this job
+# token as proof of the io.github.Duc-python/ namespace. That id-token right is why this job
 # runs nothing from the repository: it reads server.json and runs one pinned binary.
 
 on:
@@ -20,7 +20,7 @@ env:
   # Bump both together, the digest from the release's asset. Never releases/latest.
   MCP_PUBLISHER_VERSION: v1.8.7
   MCP_PUBLISHER_SHA256: 00b21004149a4ce66f0782508ae4a2bce67d1bea395a8da0bd8028159fb59579
-  REGISTRY_VERSIONS_URL: https://registry.modelcontextprotocol.io/v0/servers/io.github.Ark0N%2Fcodeman/versions
+  REGISTRY_VERSIONS_URL: https://registry.modelcontextprotocol.io/v0/servers/io.github.Duc-python%2Fcodeman-ocp/versions
 
 jobs:
   publish:

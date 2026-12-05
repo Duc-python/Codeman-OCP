@@ -24,7 +24,7 @@ use crate::terminal_install::LOCAL_SCRIPT_NAME;
 /// or otherwise.
 pub const INSTALLER_URL: &str = match option_env!("CODEMAN_DESKTOP_INSTALLER_URL") {
     Some(url) => url,
-    None => "https://getcodeman.com/install",
+    None => "https://raw.githubusercontent.com/Duc-python/Codeman-OCP/master/install.sh",
 };
 
 /// The branch that test build installs Codeman from (`CODEMAN_BRANCH`).
@@ -32,7 +32,7 @@ pub const INSTALL_BRANCH: Option<&str> = option_env!("CODEMAN_DESKTOP_INSTALL_BR
 
 /// What to paste into a terminal on another machine; the SSH install runs the
 /// same thing there.
-pub const INSTALL_ONE_LINER: &str = "curl -fsSL https://getcodeman.com/install | bash";
+pub const INSTALL_ONE_LINER: &str = "curl -fsSL https://raw.githubusercontent.com/Duc-python/Codeman-OCP/master/install.sh | bash";
 
 /// Codeman's default port, and the first one a fresh install tries.
 pub const DEFAULT_PORT: u16 = 3000;

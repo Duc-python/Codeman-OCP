@@ -347,7 +347,7 @@ invisible login prompt. That BatchMode ssh is a default, never an override: your
 BatchMode stops a prompt, not a write. The
 data comes from `GET /api/sessions/:id/git-status`, `GET /api/sessions/:id/git-diff` and, on that
 click or the interval you turned on, `POST /api/sessions/:id/git-fetch`
-(see the [API reference](https://github.com/Ark0N/Codeman/blob/master/docs/api-reference.md)).
+(see the [API reference](https://github.com/Duc-python/Codeman-OCP/blob/master/docs/api-reference.md)).
 
 ## Edit history
 
@@ -410,7 +410,7 @@ How it reads:
 
 The data comes from `GET /api/sessions/:id/edits`, `GET /api/sessions/:id/edits/:entryId` and
 `POST /api/sessions/:id/edits/older` (see the
-[API reference](https://github.com/Ark0N/Codeman/blob/master/docs/api-reference.md)).
+[API reference](https://github.com/Duc-python/Codeman-OCP/blob/master/docs/api-reference.md)).
 
 ## Gotchas
 
@@ -429,4 +429,4 @@ The data comes from `GET /api/sessions/:id/edits`, `GET /api/sessions/:id/edits/
 - [The Dashboard](The-Dashboard) - where the panels live.
 - [Input And Voice](Input-And-Voice) - other ways to get content into a session.
 - [Security](Security) - how the file surfaces are confined.
-- [`docs/file-viewer-edit-plan.md`](https://github.com/Ark0N/Codeman/blob/master/docs/file-viewer-edit-plan.md) - the edit-mode design.
+- [`docs/file-viewer-edit-plan.md`](https://github.com/Duc-python/Codeman-OCP/blob/master/docs/file-viewer-edit-plan.md) - the edit-mode design.

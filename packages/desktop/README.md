@@ -600,7 +600,7 @@ crosses, so the login is never on a command line.
   prints the address, and you connect to it under Another machine.
 - **A This Mac install always sets Codeman up as a LaunchAgent** that starts
   at login. To stop it: `launchctl unload ~/Library/LaunchAgents/com.codeman.web.plist`;
-  to remove Codeman: `curl -fsSL https://getcodeman.com/install | bash -s -- uninstall`.
+  to remove Codeman: `curl -fsSL https://raw.githubusercontent.com/Duc-python/Codeman-OCP/master/install.sh | bash -s -- uninstall`.
 - **Windows and Linux** need their menu hookup (`init_for_hwnd`, GTK), a
   credential store (Credential Manager, Secret Service) and installers. The
   rest of the code is platform-neutral.

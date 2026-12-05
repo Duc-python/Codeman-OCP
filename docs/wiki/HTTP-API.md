@@ -5,7 +5,7 @@ through it, so anything the dashboard can do, a script can do.
 
 This page is the orientation. The complete specification, including every wait semantic and
 the SSE catalogue, is
-[`docs/api-reference.md`](https://github.com/Ark0N/Codeman/blob/master/docs/api-reference.md).
+[`docs/api-reference.md`](https://github.com/Duc-python/Codeman-OCP/blob/master/docs/api-reference.md).
 
 ## What is stable
 
@@ -114,7 +114,7 @@ single-job GET has the job itself, create/update/enable have `{ job }`, delete h
 `{}`, and Run Now has `{ run, activeAgents }`. Prompt delivery is asynchronous;
 `session_started` and `prompt_sent` describe launch/delivery, not task success.
 
-The [cron API reference](https://github.com/Ark0N/Codeman/blob/master/docs/api-reference.md#cron-jobs)
+The [cron API reference](https://github.com/Duc-python/Codeman-OCP/blob/master/docs/api-reference.md#cron-jobs)
 lists all request and response fields, validation, and ownership restrictions.
 [Creating a job](Cron-Jobs) covers the UI and schedule semantics.
 
@@ -203,4 +203,4 @@ Most are environment-overridable. See `src/config/`.
 - [Driving Codeman From An Agent](Driving-Codeman-From-An-Agent) - the practical version, with recipes.
 - [Hooks And Integrations](Hooks-And-Integrations) - events flowing back into Codeman.
 - [Versioning](Versioning) - what the version number promises.
-- [`docs/api-reference.md`](https://github.com/Ark0N/Codeman/blob/master/docs/api-reference.md) - the full specification.
+- [`docs/api-reference.md`](https://github.com/Duc-python/Codeman-OCP/blob/master/docs/api-reference.md) - the full specification.

@@ -1,6 +1,6 @@
 ### [Codeman Wiki](Home)
 
-[README](https://github.com/Ark0N/Codeman)
+[README](https://github.com/Duc-python/Codeman-OCP)
 
 **Getting started**
 

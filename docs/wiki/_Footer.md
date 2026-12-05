@@ -1,8 +1,8 @@
 Documents Codeman **{{VERSION}}**. Something wrong or missing on this page? These pages are
-generated from [`docs/wiki/`](https://github.com/Ark0N/Codeman/tree/master/docs/wiki) in
+generated from [`docs/wiki/`](https://github.com/Duc-python/Codeman-OCP/tree/master/docs/wiki) in
 the main repository, so browser edits here are overwritten on the next sync. Send a pull
 request against that directory instead, or open a
-[Discussion](https://github.com/Ark0N/Codeman/discussions).
+[Discussion](https://github.com/Duc-python/Codeman-OCP/discussions).
 
 <!-- {{VERSION}} is replaced with the current major.minor series by
      .github/workflows/wiki-sync.yml at publish time. Do not hardcode a

@@ -390,7 +390,7 @@ INSTALLER
         );
         assert!(self_deleted, "the script must delete itself");
         assert!(
-            log.starts_with("curl -fsSL https://getcodeman.com/install -o "),
+            log.starts_with("curl -fsSL https://raw.githubusercontent.com/Duc-python/Codeman-OCP/master/install.sh -o "),
             "{log}"
         );
         assert!(log.contains("\n[--local][--service][--port][3001]\n"), "{log}");
@@ -468,7 +468,7 @@ INSTALLER
         // One word for fish and tcsh: no quote inside, nothing they expand.
         let inner = &remote[head.len()..remote.len() - 1];
         assert!(!inner.contains(['\'', '!', '$', '\\', '`']), "{inner}");
-        assert!(inner.contains("curl -fsSL https://getcodeman.com/install | bash"));
+        assert!(inner.contains("curl -fsSL https://raw.githubusercontent.com/Duc-python/Codeman-OCP/master/install.sh | bash"));
         assert_eq!(ssh_args(&SshTarget::parse("box").unwrap())[..3], ["-t", "--", "box"]);
     }
 
@@ -525,10 +525,10 @@ INSTALLER
             )
         };
         let (out, _, _) = run();
-        assert_eq!(out, "bash got: wget -qO- https://getcodeman.com/install\n");
+        assert_eq!(out, "bash got: wget -qO- https://raw.githubusercontent.com/Duc-python/Codeman-OCP/master/install.sh\n");
         exe("curl", "#!/bin/sh\necho \"curl $*\"\n");
         let (out, _, _) = run();
-        assert_eq!(out, "bash got: curl -fsSL https://getcodeman.com/install\n");
+        assert_eq!(out, "bash got: curl -fsSL https://raw.githubusercontent.com/Duc-python/Codeman-OCP/master/install.sh\n");
         // A failed download fails the command (pipefail), not "Done".
         exe(
             "curl",

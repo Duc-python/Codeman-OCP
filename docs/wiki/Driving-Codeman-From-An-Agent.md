@@ -19,7 +19,7 @@ Agents & CLIs → **Codeman Agent Skill**), so an agent inside Codeman usually h
 For pi, or a copy that does not depend on that setting:
 
 ```bash
-codeman skill install    # or: npx skills add Ark0N/Codeman --skill codeman -g
+codeman skill install    # or: npx skills add Duc-python/Codeman-OCP --skill codeman -g
 ```
 
 Then ask the agent in a Codeman session something like *"use codeman to start 5 claude
@@ -100,7 +100,7 @@ codeman agent rm "$SID"                                   # any session except t
   and a message whose last word starts with `@` or `$` (those open a Codex popup that Enter
   would accept), so send commands with `send`. `submit` sends one Enter only if the
   composer still shows exactly that text, and never replays it. `send --no-enter` alone has no receipt. Details:
-  [API reference](https://github.com/Ark0N/Codeman/blob/master/docs/api-reference.md#experimental-bounded-agent-inspection-and-guarded-input).
+  [API reference](https://github.com/Duc-python/Codeman-OCP/blob/master/docs/api-reference.md#experimental-bounded-agent-inspection-and-guarded-input).
 - **Exit codes** are the same for every verb: `0` done, `1` error, `2` timeout, `3` the
   worker exited, `4` refused. `--json` prints the response's `data`, except a directory
   `spawn`, which prints `{ sessionId, workingDir, created: true }`, plus `ready` when a
@@ -132,7 +132,7 @@ codeman history read --file /path/to/rollout.jsonl --format text
   error.
 
 The full reference ships with the skill as
-[`reference/history.md`](https://github.com/Ark0N/Codeman/blob/master/skills/codeman/reference/history.md).
+[`reference/history.md`](https://github.com/Duc-python/Codeman-OCP/blob/master/skills/codeman/reference/history.md).
 
 ## The MCP server
 
@@ -327,4 +327,4 @@ failing the spawn, because a cosmetic field must never break a worker.
 - [HTTP API](HTTP-API) - the endpoint map and the envelope.
 - [Hooks And Integrations](Hooks-And-Integrations) - events flowing the other way.
 - [Watching Agents Work](Watching-Agents-Work) - seeing the fan-out in the UI.
-- [`skills/codeman/SKILL.md`](https://github.com/Ark0N/Codeman/blob/master/skills/codeman/SKILL.md) - the skill itself.
+- [`skills/codeman/SKILL.md`](https://github.com/Duc-python/Codeman-OCP/blob/master/skills/codeman/SKILL.md) - the skill itself.

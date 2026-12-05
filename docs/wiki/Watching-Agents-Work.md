@@ -7,7 +7,7 @@ panels, and after-the-fact summaries.
 Everything on this page is Claude-only. It reads Claude Code's transcripts and team state;
 the other CLIs expose no equivalent.
 
-![Subagent windows](https://raw.githubusercontent.com/Ark0N/Codeman/master/docs/images/subagent-windows-20260724.png)
+![Subagent windows](https://raw.githubusercontent.com/Duc-python/Codeman-OCP/master/docs/images/subagent-windows-20260724.png)
 
 ## Subagent windows
 
@@ -55,7 +55,7 @@ Teammates are in-process threads rather than separate CLI processes, so they sho
 windows, not tabs.
 
 Notes and the experiment log:
-[`docs/agent-teams/`](https://github.com/Ark0N/Codeman/tree/master/docs/agent-teams).
+[`docs/agent-teams/`](https://github.com/Duc-python/Codeman-OCP/tree/master/docs/agent-teams).
 
 ## Ultracode and workflow runs
 

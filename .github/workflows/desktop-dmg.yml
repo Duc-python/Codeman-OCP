@@ -3,7 +3,7 @@ name: macOS app
 # Builds Codeman.app (Apple Silicon + Intel), signs it with the Developer ID,
 # has Apple notarize the app and the DMG, and attaches Codeman.dmg and
 # Codeman.dmg.sha256 to a Codeman release. The asset name never changes, so
-# https://github.com/Ark0N/Codeman/releases/latest/download/Codeman.dmg always
+# https://github.com/Duc-python/Codeman-OCP/releases/latest/download/Codeman.dmg always
 # serves the newest app.
 #
 # Release calls this when npm took a Codeman release, with tag codeman@<version>,
@@ -125,7 +125,7 @@ jobs:
           rustc --version
           cargo --version
 
-      # A release installs Codeman from getcodeman.com/install and master. A test
+      # A release installs Codeman-OCP from this fork's install.sh and master. A test
       # build bakes another installer in at compile time (option_env! in setup.rs),
       # so neither variable may reach cargo here, and setup.rs's tests pin the default.
       - name: Unit tests
@@ -151,7 +151,7 @@ jobs:
             echo "::error::A test installer URL or branch is baked into the app"
             exit 1
           fi
-          grep -q 'https://getcodeman.com/install' "$RUNNER_TEMP/strings.txt"
+          grep -q 'https://raw.githubusercontent.com/Duc-python/Codeman-OCP/master/install.sh' "$RUNNER_TEMP/strings.txt"
 
       # ditto keeps the bundle's modes, symlinks and extended attributes; an
       # artifact of the bare folder would not (upload-artifact sets every file to
@@ -345,7 +345,7 @@ jobs:
     # Release runs on pushes to master, so github.ref is master both there and for
     # a rebuild started by hand on master. A dry run from any other branch, or a
     # fork, attaches nothing.
-    if: inputs.tag != '' && github.ref == 'refs/heads/master' && github.repository == 'Ark0N/Codeman'
+    if: inputs.tag != '' && github.ref == 'refs/heads/master' && github.repository == 'Duc-python/Codeman-OCP'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

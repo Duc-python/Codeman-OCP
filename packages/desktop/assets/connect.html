@@ -357,7 +357,7 @@
         <button class="secondary" id="ssh-install" type="button">Install</button>
       </div>
       <p class="sub">Terminal opens, connects with ssh and runs Codeman’s installer there. Or run this in a terminal on that machine:</p>
-      <div class="oneliner"><code id="oneliner">curl -fsSL https://getcodeman.com/install | bash</code><button class="secondary" id="copy" type="button">Copy</button></div>
+      <div class="oneliner"><code id="oneliner">curl -fsSL https://raw.githubusercontent.com/Duc-python/Codeman-OCP/master/install.sh | bash</code><button class="secondary" id="copy" type="button">Copy</button></div>
     </details>
 
     <div class="prefs">
@@ -1859,7 +1859,7 @@
     if (ev.key === 'Enter') { ev.preventDefault(); installRemote(); }
   });
   els.copy.addEventListener('click', function () { post({ cmd: 'copyInstallCommand' }); });
-  $('docs').addEventListener('click', function (ev) { ev.preventDefault(); post({ cmd: 'openExternal', url: 'https://github.com/Ark0N/Codeman/wiki' }); });
+  $('docs').addEventListener('click', function (ev) { ev.preventDefault(); post({ cmd: 'openExternal', url: 'https://github.com/Duc-python/Codeman-OCP#readme' }); });
 
   if (tooOld) {
     els.webkit.hidden = false;

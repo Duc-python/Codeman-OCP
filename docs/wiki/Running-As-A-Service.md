@@ -196,7 +196,7 @@ writes that file. It then waits up to 180 seconds for Codeman to answer and exit
 container crash-loops or never answers; pass `--no-wait` for scripted use. `Start-Codeman.sh`
 and `Update-Codeman.sh` both refuse to run while `CODEMAN_PASSWORD` is still the example
 `changeme`. Guide:
-[`docker/README.md`](https://github.com/Ark0N/Codeman/blob/master/docker/README.md).
+[`docker/README.md`](https://github.com/Duc-python/Codeman-OCP/blob/master/docker/README.md).
 
 ## The tunnel as a service
 

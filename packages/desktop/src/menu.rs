@@ -11,8 +11,8 @@ use crate::logo::{self, BlinkStyle, Signal};
 use crate::{APP_NAME, VERSION};
 
 /// Codeman's repository and its documentation (the Help menu, About).
-pub const REPO_URL: &str = "https://github.com/Ark0N/Codeman";
-pub const DOCS_URL: &str = "https://github.com/Ark0N/Codeman/wiki";
+pub const REPO_URL: &str = "https://github.com/Duc-python/Codeman-OCP";
+pub const DOCS_URL: &str = "https://github.com/Duc-python/Codeman-OCP#readme";
 
 pub mod menu_id {
     pub const SWITCH: &str = "switch-server";

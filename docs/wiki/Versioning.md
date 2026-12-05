@@ -49,7 +49,7 @@ These can change in a minor or even patch release:
 Releases are managed with changesets. Every release:
 
 - Bumps the version and updates
-  [`CHANGELOG.md`](https://github.com/Ark0N/Codeman/blob/master/CHANGELOG.md).
+  [`CHANGELOG.md`](https://github.com/Duc-python/Codeman-OCP/blob/master/CHANGELOG.md).
 - Publishes to npm as `aicodeman`.
 - Cuts a GitHub release, tagged `codeman@X.Y.Z`.
 - **Credits its contributors and bug reporters by name** in the release notes.
@@ -69,4 +69,4 @@ Or **App Settings → Updates**, which also checks for a newer one and can insta
 
 - [HTTP API](HTTP-API) - the stable API surface itself.
 - [Contributing](Contributing) - how changes get made.
-- [`docs/versioning-policy.md`](https://github.com/Ark0N/Codeman/blob/master/docs/versioning-policy.md) - the authoritative statement.
+- [`docs/versioning-policy.md`](https://github.com/Duc-python/Codeman-OCP/blob/master/docs/versioning-policy.md) - the authoritative statement.

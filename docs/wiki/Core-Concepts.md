@@ -230,4 +230,4 @@ See [Hooks And Integrations](Hooks-And-Integrations).
 - [The Dashboard](The-Dashboard) - what the UI is showing you.
 - [Agent CLIs](Agent-CLIs) - the twelve run modes in detail.
 - [Keeping Agents Running](Keeping-Agents-Running) - respawn, idle detection, usage limits.
-- [`docs/architecture-invariants.md`](https://github.com/Ark0N/Codeman/blob/master/docs/architecture-invariants.md) - the mechanisms behind all of this, for contributors.
+- [`docs/architecture-invariants.md`](https://github.com/Duc-python/Codeman-OCP/blob/master/docs/architecture-invariants.md) - the mechanisms behind all of this, for contributors.

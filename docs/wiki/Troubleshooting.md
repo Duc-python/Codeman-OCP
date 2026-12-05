@@ -401,7 +401,7 @@ On an HTTPS install, add `-k` to the curl commands and use the `https://` URL.
 
 ## Filing a good bug report
 
-Open an [issue](https://github.com/Ark0N/Codeman/issues) with:
+Open an [issue](https://github.com/Duc-python/Codeman-OCP/issues) with:
 
 - OS and version.
 - Install method: installer (with or without git), npm, or git clone.
@@ -414,6 +414,6 @@ Reports usually get a response within a day, and every release credits its repor
 name.
 
 Questions and setup help fit better in
-[Discussions](https://github.com/Ark0N/Codeman/discussions). Security problems never go in a
+[Discussions](https://github.com/Duc-python/Codeman-OCP/discussions). Security problems never go in a
 public issue; see
-[SECURITY.md](https://github.com/Ark0N/Codeman/blob/master/.github/SECURITY.md).
+[SECURITY.md](https://github.com/Duc-python/Codeman-OCP/blob/master/.github/SECURITY.md).
