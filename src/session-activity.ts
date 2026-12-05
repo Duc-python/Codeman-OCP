@@ -184,8 +184,9 @@ export const BLOCKED_RECHECK_MS = 2000;
  * A dialog leaves the screen only through a repaint, and every repaint reaches the
  * session as PTY output, so while nothing has been drawn since the last reading that saw
  * the dialog it is still up, and the BLOCKED_RECHECK_MS read is skipped. That read is a
- * synchronous `tmux capture-pane`, about 8 ms of blocked event loop (measured 2026-10-14),
- * and a dialog can sit unanswered overnight: one per 2 s per waiting session for hours.
+ * `tmux capture-pane` (async since the terminal perf pass, but still a process and a
+ * parse), and a dialog can sit unanswered overnight: one per 2 s per waiting session for
+ * hours.
  * This bound is only the safety net under that reasoning, never the clear's latency.
  */
 export const BLOCKED_QUIET_RECHECK_MS = 30_000;

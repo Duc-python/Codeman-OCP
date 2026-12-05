@@ -145,8 +145,12 @@ export function composerIsEmpty(screen: string, glyph: string): boolean | undefi
 }
 
 export interface SubmitVerifierDeps {
-  /** The rendered pane, or null when there is none to read. */
-  capture: () => string | null | undefined;
+  /**
+   * The rendered pane, or null when there is none to read. May be async: this
+   * runs on a timer after a programmatic submit, where a synchronous
+   * `capture-pane` used to park the whole server for every check.
+   */
+  capture: () => string | null | undefined | Promise<string | null | undefined>;
   /** Press Enter once. Failures are swallowed; the next check decides again. */
   sendEnter: () => Promise<unknown> | unknown;
   /** The CLI's composer glyph, resolved at check time (the registry can change). */
@@ -185,7 +189,17 @@ export class SubmitVerifier {
     const check = async (): Promise<void> => {
       this.timer = null;
       if (gen !== this.generation) return;
-      const screen = this.deps.capture();
+      let screen: string | null | undefined;
+      try {
+        screen = await this.deps.capture();
+      } catch {
+        // A read that failed is no evidence either way; the next check asks again.
+        if (gen === this.generation) schedule();
+        return;
+      }
+      // A newer write (or cancel) can land while the async read is in flight. It
+      // owns the composer now, and pressing Enter here could submit the wrong prompt.
+      if (gen !== this.generation) return;
       if (promptStillInComposer(screen ?? '', text, this.deps.glyph()) !== true) return;
       resent++;
       this.deps.log?.(

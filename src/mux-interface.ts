@@ -463,4 +463,12 @@ export interface TerminalMultiplexer extends EventEmitter {
    * pane cannot be read.
    */
   capturePaneText?(muxName: string, paneTarget?: string, opts?: { styles?: boolean }): string | null;
+
+  /**
+   * Asynchronous twin of {@link capturePaneText}: same flags and timeout, but the
+   * tmux child never blocks the Node event loop. Concurrent calls for one pane
+   * share an in-flight capture. Resolves null when the pane cannot be read and
+   * never rejects.
+   */
+  capturePaneTextAsync?(muxName: string, paneTarget?: string, opts?: { styles?: boolean }): Promise<string | null>;
 }
