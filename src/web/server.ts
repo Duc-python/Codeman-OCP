@@ -131,6 +131,7 @@ import { sessionWaits } from './session-wait-registry.js';
 import { intentStore } from '../intent-store.js';
 import { agentInbox } from './agent-inbox.js';
 import { agentInboxPersistence } from './agent-inbox-persistence.js';
+import { InboxWakeService } from './agent-inbox-wake.js';
 import { AI_CHECK_MODEL } from '../config/ai-defaults.js';
 import { approvalInbox } from './approval-inbox.js';
 import { SCREEN_BLOCKED_SOURCE } from './screen-blocked.js';
@@ -532,6 +533,31 @@ export class WebServer extends EventEmitter {
    * but `drop`/`stop` on it.
    */
   private remoteWake: RemoteWakeRegistry | null = null;
+  /**
+   * Opt-in inbox wake-up (`agentInboxWake`, default OFF). The service owns the
+   * per-session five-minute/unread-growth state; every port reads `this.*` lazily,
+   * so a bare WebServer built by a test can still construct this field.
+   */
+  private readonly inboxWake = new InboxWakeService({
+    enabled: async () => (await this.readSettings()).agentInboxWake === true,
+    unseen: (id) => agentInbox.unseenCount(id),
+    parked: (id) => sessionWaits.inboxWaiterCount(id, true) > 0,
+    blocked: (id) => this.sessions.get(id)?.screenBlocked === true,
+    latestUnreadFrom: (id) => agentInbox.latestUnreadFrom(id),
+    idle: (id) => {
+      const session = this.sessions.get(id);
+      return !!session && session.isIdle() && !session.isWorking;
+    },
+    // The same write path `POST …/input` uses for a plain prompt: paste through the
+    // mux (so the CLI takes it as one prompt + a separate Enter), direct PTY fallback.
+    send: async (id, text) => {
+      const session = this.sessions.get(id);
+      if (!session) return false;
+      if (await session.writeViaMux(text).catch(() => false)) return true;
+      return session.write(text);
+    },
+    log: (message) => console.warn(message),
+  });
   private sse: SseStreamManager;
   private store = getStore();
   private tabLayouts!: TabLayoutService;
@@ -1985,6 +2011,9 @@ export class WebServer extends EventEmitter {
     // rather than in the two delete routes, where it left an entry behind, including up
     // to 4 KB of the user's buffered keystrokes.
     this.remoteWake?.drop(sessionId);
+    // Optional for the bare `Object.create(WebServer.prototype)` objects tests build
+    // for this path; a constructed server always has the service.
+    this.inboxWake?.forget(sessionId);
 
     this.broadcast(SseEvent.SessionDeleted, { id: sessionId });
   }
@@ -2346,6 +2375,11 @@ export class WebServer extends EventEmitter {
     return {
       broadcast: this.broadcast.bind(this),
       keepWarmSchedule: (id: string) => void this.keepWarmService.schedule(id),
+      inboxWake: (session: Session) => {
+        void this.inboxWake
+          .maybeWake(session.id)
+          .catch((err) => console.warn(`[InboxWake] ${session.id.slice(0, 8)}: ${getErrorMessage(err)}`));
+      },
       batchTerminalData: this.batchTerminalData.bind(this),
       batchTaskUpdate: this.batchTaskUpdate.bind(this),
       broadcastSessionStateDebounced: this.broadcastSessionStateDebounced.bind(this),

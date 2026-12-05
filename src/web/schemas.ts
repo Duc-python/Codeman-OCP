@@ -1691,6 +1691,14 @@ export const SettingsUpdateSchema = z
      */
     agentInboxPersistEnabled: z.boolean().optional(),
     /**
+     * Opt-in inbox wake-up. SYNCED, default OFF: when a session goes idle with unread
+     * agent mail and is not already parked on `GET …/inbox?wait`, the server sends ONE
+     * line asking it to read, handle and ack the mail. At most once per session per
+     * five minutes, and only when the unseen count grew since the last wake. While
+     * OFF the inbox stays passive and nothing is ever typed into a pane.
+     */
+    agentInboxWake: z.boolean().optional(),
+    /**
      * Experimental agent coordination (src/web/routes/agent-session-routes.ts): bounded
      * inspection and the guarded stage/submit routes behind `codeman agent inspect|stage|submit`.
      * SYNCED, default OFF: the routes are labeled experimental and may change in a minor or

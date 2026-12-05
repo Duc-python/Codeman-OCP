@@ -2352,6 +2352,13 @@
                     </div>
                     <label class="switch switch-sm"><input type="checkbox" id="appSettingsAgentInboxPersist"><span class="slider"></span></label>
                   </div>
+                  <div class="set-row" data-search="agent inbox wake idle unread mail codeman agent post">
+                    <div class="set-row-text">
+                      <span class="set-row-label">Wake idle agents for inbox mail</span>
+                      <span class="set-row-desc">When a session goes idle with unread <code>codeman agent post</code> mail and is not already parked on <code>codeman agent inbox --wait</code>, sends it one line asking it to read, handle and ack the mail. At most once per session every five minutes, and only when the unread count has grown. Off by default; off leaves the inbox passive.</span>
+                    </div>
+                    <label class="switch switch-sm"><input type="checkbox" id="appSettingsAgentInboxWake"><span class="slider"></span></label>
+                  </div>
                   <div class="set-row" data-search="experimental agent coordination inspect stage submit codeman agent guarded input">
                     <div class="set-row-text">
                       <span class="set-row-label">Experimental agent coordination</span>

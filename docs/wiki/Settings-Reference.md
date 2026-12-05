@@ -156,6 +156,18 @@ memory and a restart empties it; switching it off deletes the file and keeps wha
 memory. Messages expire 12 hours after they were posted either way. See
 [Driving Codeman From An Agent](Driving-Codeman-From-An-Agent#the-codeman-agent-commands).
 
+**Wake idle agents for inbox mail** (under **Cross-session features**, synced, off by
+default) makes the inbox active at the one safe moment: when a session transitions to
+idle with unread `codeman agent post` mail, and it is not already parked on
+`codeman agent inbox --wait`, Codeman sends it one line asking it to run
+`codeman agent inbox`, handle the mail and ack it. The brief stays in the inbox, so a
+lost prompt never loses the task. A session is never woken for its own post, at most
+once per five minutes, and only when the unread count has grown since the previous
+wake; a failed send is logged once and not retried on the next idle transition. Off,
+the inbox remains passive and Codeman never types into a pane for it. Unlike the
+persistence switch above, this setting is about starting a turn, not about storage.
+See [Driving Codeman From An Agent](Driving-Codeman-From-An-Agent#the-codeman-agent-commands).
+
 **Experimental agent coordination** (under **Cross-session features**, synced, off by
 default) turns on the `codeman agent inspect`, `stage` and `submit` commands: bounded,
 paged reads of another session's output, and typing a prompt into a local Codex composer

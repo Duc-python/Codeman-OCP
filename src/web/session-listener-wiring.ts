@@ -100,6 +100,11 @@ interface SessionListenerDeps {
    * recovered pane is attached, so the restored report can arm its timer.
    */
   keepWarmSchedule?(sessionId: string): void;
+  /**
+   * Evaluate the opt-in inbox wake on a real idle transition. Default OFF is a
+   * no-op; the server owns the setting, rate state and write.
+   */
+  inboxWake?(session: Session): void;
 }
 
 /**
@@ -275,6 +280,10 @@ export function createSessionListeners(session: Session, deps: SessionListenerDe
       deps.broadcast(SseEvent.SessionIdle, { id: session.id, ...(session.keepAliveTurnActive && { keepAlive: true }) });
       deps.broadcastSessionStateDebounced(session.id);
       deps.keepWarmSchedule?.(session.id);
+      // Same transition, different consumer: an opted-in receiver with unread mail
+      // gets one prompt that starts the turn it would otherwise never take. Not on
+      // the PTY hot path, and the setting is OFF unless someone turned it on.
+      deps.inboxWake?.(session);
       const tracker = deps.getRunSummaryTracker(session.id);
       if (tracker) {
         tracker.recordIdle();

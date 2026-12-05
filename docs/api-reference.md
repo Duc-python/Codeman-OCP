@@ -866,6 +866,15 @@ reboot-restore offer keeps its inbox, so a rebuild finds its mail. Switching the
 deletes the file and keeps what is in memory. The file is never read by
 `/api/search`, and the file viewer refuses it.
 
+**Wake-up (opt-in).** The synced setting `agentInboxWake` (default off; Settings →
+Cross-session features) makes an idle transition start a turn for a receiver with unread
+mail: one line, ``You have unread inbox mail. Run `codeman agent inbox`, handle it, and
+ack it.``, written through the same prompt path as `POST …/input`. It is sent only when
+the session is not already parked on `?wait=`, the newest unseen message is not from the
+session itself, at least five minutes have passed since its last wake, and the unseen
+count grew. Failed sends are logged once and recorded, so they are not retried on the
+next idle event. Off, nothing in the inbox ever reaches a pane.
+
 ```bash
 # coordinator: leave a task for a worker
 curl -s -X POST "$API/api/v1/sessions/$WORKER/inbox" \
