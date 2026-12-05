@@ -1100,6 +1100,172 @@ export function postTextFromArgs(words: readonly string[]): { text: string } | {
   return { error: `refusing: the message must be ONE argument, got ${words.length} — quote it` };
 }
 
+/**
+ * Keep in sync with `MAX_MESSAGE_BYTES` in `web/agent-inbox.ts`: the inbox refuses a
+ * bigger message, so the assign verb refuses it first with a clearer sentence.
+ */
+const ASSIGN_BRIEF_MAX_BYTES = 16_384;
+
+/** Read one assignment brief; bounded and UTF-8, like `agent stage` reads its message. */
+async function readAssignBrief(filePath: string): Promise<{ text: string } | { error: string }> {
+  try {
+    const info = await stat(filePath);
+    if (!info.isFile()) return { error: 'refusing: the assignment brief must be a regular file' };
+    if (info.size > ASSIGN_BRIEF_MAX_BYTES) {
+      return {
+        error: `refusing: the brief is ${info.size} bytes; the inbox accepts at most ${ASSIGN_BRIEF_MAX_BYTES} — trim it or post a path to it`,
+      };
+    }
+    const handle = await open(filePath, 'r');
+    try {
+      const buffer = Buffer.alloc(ASSIGN_BRIEF_MAX_BYTES + 1);
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+      const bytes = buffer.subarray(0, bytesRead);
+      if (bytesRead > ASSIGN_BRIEF_MAX_BYTES || !isUtf8(bytes)) {
+        return { error: 'refusing: the assignment brief must be UTF-8 text within the inbox size cap' };
+      }
+      const text = bytes.toString('utf8');
+      if (text.trim().length === 0) return { error: 'refusing: the assignment brief is empty' };
+      return { text };
+    } finally {
+      await handle.close();
+    }
+  } catch (error) {
+    return { error: `cannot read the assignment brief: ${getErrorMessage(error)}` };
+  }
+}
+
+export interface AssignOptions {
+  /** Target sessions, full ids or the 8-character prefixes `agent ls` prints. */
+  ids: string[];
+  /** The brief stored in each inbox (one message per target). */
+  brief: string;
+  /** One-line prompt sent after the brief is stored. */
+  prompt?: string;
+  /** Store the brief only; start no turn. */
+  postOnly?: boolean;
+}
+
+interface AssignResult {
+  target: string;
+  ok: boolean;
+  posted: boolean;
+  sent: boolean;
+  pending?: number;
+  unseen?: number;
+  error?: string;
+}
+
+/**
+ * `agent assign` — the durable lead fan-out: store the SAME brief in every target's
+ * inbox, then send a one-line prompt that starts the turn. The brief survives in the
+ * inbox until the receiver acks it, so a lost prompt never loses the task, and a
+ * target that cannot be resolved is reported without stopping the rest.
+ */
+export async function agentAssign(deps: AgentDeps, options: AssignOptions): Promise<number> {
+  if (options.ids.length === 0) return fail(deps, 'refusing: no target sessions', EXIT.refused);
+  if (options.brief.trim().length === 0) return fail(deps, 'refusing: empty assignment brief', EXIT.refused);
+  const briefBytes = Buffer.byteLength(options.brief, 'utf8');
+  if (briefBytes > ASSIGN_BRIEF_MAX_BYTES) {
+    return fail(
+      deps,
+      `refusing: the brief is ${briefBytes} bytes; the inbox accepts at most ${ASSIGN_BRIEF_MAX_BYTES}`,
+      EXIT.refused
+    );
+  }
+  const prompt =
+    options.prompt ??
+    `Read your inbox (codeman agent inbox) and execute the assignment now; when done, post a report to ${deps.ctx.selfId.slice(0, 8)}.`;
+  const refusal = inputRefusal(prompt);
+  if (refusal) return fail(deps, `refusing: the assignment prompt ${refusal.replace(/^refusing: /, '')}`, EXIT.refused);
+
+  const startedAt = (deps.now ?? Date.now)();
+  const clientId = defaultClientId(deps.ctx.selfId, `assign-${startedAt}`);
+  const results: AssignResult[] = [];
+
+  for (const [index, raw] of options.ids.entries()) {
+    if (isSelfSession(deps.ctx.selfId, raw)) {
+      results.push({ target: raw, ok: false, posted: false, sent: false, error: 'refusing: that is me' });
+      continue;
+    }
+    const target = await resolveSessionId(deps, raw);
+    if ('error' in target) {
+      results.push({ target: raw, ok: false, posted: false, sent: false, error: target.error });
+      continue;
+    }
+    const post = await deps.request(deps.ctx, {
+      method: 'POST',
+      path: `/api/v1/sessions/${encodeURIComponent(target.id)}/inbox`,
+      body: { text: options.brief },
+    });
+    if (!post.json?.success) {
+      results.push({
+        target: target.id,
+        ok: false,
+        posted: false,
+        sent: false,
+        error: describeFailure(post),
+      });
+      continue;
+    }
+    const postData = post.json.data as { pending?: number; unseen?: number } | undefined;
+    if (options.postOnly) {
+      results.push({
+        target: target.id,
+        ok: true,
+        posted: true,
+        sent: false,
+        pending: postData?.pending,
+        unseen: postData?.unseen,
+      });
+      continue;
+    }
+    const send = await deps.request(deps.ctx, {
+      method: 'POST',
+      path: `/api/v1/sessions/${encodeURIComponent(target.id)}/input`,
+      body: buildSendBody(prompt, { enter: true, clientId, seq: startedAt + index }),
+    });
+    const sendData = send.json?.data as
+      | { delivered?: boolean; duplicate?: boolean; buffered?: boolean; dropped?: boolean }
+      | undefined;
+    const sent =
+      Boolean(send.json?.success) && !sendData?.dropped && !sendData?.duplicate && sendData?.delivered !== false;
+    results.push({
+      target: target.id,
+      ok: sent,
+      posted: true,
+      sent,
+      pending: postData?.pending,
+      unseen: postData?.unseen,
+      ...(sent
+        ? {}
+        : {
+            error: send.json?.success
+              ? sendData?.duplicate
+                ? 'the prompt was a duplicate; nothing was typed (retry with a fresh call)'
+                : 'the prompt was not delivered (pane exited or the host is asleep without buffering)'
+              : describeFailure(send),
+          }),
+    });
+  }
+
+  if (deps.json) {
+    emitJson(deps, { count: results.length, assigned: results });
+  } else {
+    for (const result of results) {
+      const short = result.target.slice(0, 8);
+      if (!result.ok) {
+        deps.io.err(palette.err(`${GLYPH.fail} ${short}: ${result.error}`));
+        continue;
+      }
+      const tail = result.sent ? 'turn started' : 'post-only';
+      const pending = result.pending === undefined ? '' : ` — ${result.pending} pending`;
+      deps.io.out(palette.ok(`${GLYPH.ok} ${short}: brief posted, ${tail}${pending}`));
+    }
+  }
+  return results.every((result) => result.ok) ? EXIT.ok : EXIT.error;
+}
+
 /** `agent post` — store a message in another session's inbox. Never types into its pane. */
 export async function agentPost(deps: AgentDeps, options: { id: string; text: string }): Promise<number> {
   if (options.text.length === 0) return fail(deps, 'refusing: empty message', EXIT.refused);
@@ -1481,6 +1647,28 @@ export function registerAgentCommands(program: Command): Command {
         const message = postTextFromArgs(words);
         if ('error' in message) return Promise.resolve(fail(deps, message.error, EXIT.refused));
         return agentPost(deps, { id, text: message.text });
+      })
+    );
+
+  agent
+    .command('assign <ids...>')
+    .description(
+      'Fan out ONE brief to several sessions: store it in each inbox, then send a one-line prompt that starts the turn (the durable lead workflow)'
+    )
+    .requiredOption('-f, --file <path>', 'UTF-8 brief file (max 16384 bytes, the inbox message cap)')
+    .option('-p, --prompt <text>', 'One-line prompt sent after posting (default: read the inbox and execute)')
+    .option('--post-only', 'Only store the brief; start no turn')
+    .option('--json', 'Machine-readable output')
+    .action((ids: string[], options: { file: string; prompt?: string; postOnly?: boolean; json?: boolean }) =>
+      run(Boolean(options.json), async (deps) => {
+        const brief = await readAssignBrief(options.file);
+        if ('error' in brief) return fail(deps, brief.error, EXIT.refused);
+        return agentAssign(deps, {
+          ids,
+          brief: brief.text,
+          prompt: options.prompt,
+          postOnly: options.postOnly,
+        });
       })
     );
 

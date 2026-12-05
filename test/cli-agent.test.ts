@@ -14,6 +14,7 @@ import {
   AgentGuardError,
   EXIT,
   agentAck,
+  agentAssign,
   agentInboxRead,
   agentInterrupt,
   agentLs,
@@ -52,6 +53,7 @@ import { readCodemanEnvFile } from '../src/codeman-credentials.js';
 
 const SELF = '058ee7b5-b2aa-4c33-8cc1-e900eb0b28af';
 const OTHER = '94990c6d-e461-4a29-aa83-89275327732c';
+const THIRD = '1d4f7f4e-7f52-4c0e-9f2e-2c9f0b7a6d11';
 
 function ctx(overrides: Partial<AgentContext> = {}): AgentContext {
   return { apiUrl: 'http://127.0.0.1:1', selfId: SELF, ...overrides };
@@ -1006,5 +1008,73 @@ describe('httpRequest', () => {
     expect(res.status).toBe(401);
     expect(res.json).toBeUndefined();
     expect(res.text).toBe('Unauthorized');
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// agent assign — the durable fan-out
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('agentAssign', () => {
+  it('stores the brief in every inbox, then starts each turn', async () => {
+    const deps = fakeDeps([
+      ok({ pending: 1, unseen: 1 }),
+      ok({ delivered: true }),
+      ok({ pending: 2, unseen: 1 }),
+      ok({ delivered: true }),
+    ]);
+    expect(await agentAssign(deps, { ids: [OTHER, THIRD], brief: 'do the thing' })).toBe(EXIT.ok);
+    expect(deps.calls.map((call) => `${call.method} ${call.path}`)).toEqual([
+      `POST /api/v1/sessions/${OTHER}/inbox`,
+      `POST /api/v1/sessions/${OTHER}/input`,
+      `POST /api/v1/sessions/${THIRD}/inbox`,
+      `POST /api/v1/sessions/${THIRD}/input`,
+    ]);
+    expect(deps.calls[0].body).toEqual({ text: 'do the thing' });
+    const input = (deps.calls[1].body as { input: string }).input;
+    expect(input.startsWith('Read your inbox (codeman agent inbox) and execute the assignment now')).toBe(true);
+    expect(input).toContain(SELF.slice(0, 8));
+    expect(input.endsWith('\r')).toBe(true);
+    // One fresh clientId per call, with monotonic seq: two sends in one call never collide.
+    const clientIds = deps.calls
+      .filter((call) => call.path.endsWith('/input'))
+      .map((call) => call.body as Record<string, unknown>);
+    expect(clientIds[0].clientId).toBe(clientIds[1].clientId);
+    expect(Number(clientIds[1].seq)).toBe(Number(clientIds[0].seq) + 1);
+  });
+
+  it('--post-only stores the brief and starts no turn', async () => {
+    const deps = fakeDeps([ok({ pending: 1, unseen: 1 })]);
+    expect(await agentAssign(deps, { ids: [OTHER], brief: 'read later', postOnly: true })).toBe(EXIT.ok);
+    expect(deps.calls).toHaveLength(1);
+    expect(deps.calls[0].path).toBe(`/api/v1/sessions/${OTHER}/inbox`);
+  });
+
+  it('refuses self, an empty brief and an oversize brief before any request', async () => {
+    const deps = fakeDeps([]);
+    expect(await agentAssign(deps, { ids: [SELF], brief: 'x' })).toBe(EXIT.error);
+    expect(deps.err.join('\n')).toContain('that is me');
+    expect(await agentAssign(deps, { ids: [OTHER], brief: '   ' })).toBe(EXIT.refused);
+    expect(await agentAssign(deps, { ids: [OTHER], brief: 'x'.repeat(16_385) })).toBe(EXIT.refused);
+    expect(await agentAssign(deps, { ids: [OTHER], brief: 'x', prompt: 'two\nlines' })).toBe(EXIT.refused);
+    expect(deps.calls).toHaveLength(0);
+  });
+
+  it('reports an unresolvable target but still assigns the rest', async () => {
+    const deps = fakeDeps([ok({ pending: 1 }), ok({ delivered: true })]);
+    expect(await agentAssign(deps, { ids: ['nope', OTHER], brief: 'x' })).toBe(EXIT.error);
+    expect(deps.calls).toHaveLength(2);
+    expect(deps.err.join('\n')).toContain('shorter than');
+    expect(deps.out.join('\n')).toContain(OTHER.slice(0, 8));
+  });
+
+  it('keeps the brief in the inbox when the prompt cannot be delivered', async () => {
+    const deps = fakeDeps([ok({ pending: 1 }), apiError(404, 'NOT_FOUND', 'no such session')]);
+    expect(await agentAssign(deps, { ids: [OTHER], brief: 'x' })).toBe(EXIT.error);
+    expect(deps.calls.map((call) => call.path)).toEqual([
+      `/api/v1/sessions/${OTHER}/inbox`,
+      `/api/v1/sessions/${OTHER}/input`,
+    ]);
+    expect(deps.err.join('\n')).toContain('no such session');
   });
 });
