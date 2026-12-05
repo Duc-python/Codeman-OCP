@@ -68,6 +68,8 @@ export interface AgentContext {
   apiUrl: string;
   /** This session's id, from `CODEMAN_SESSION_ID`. */
   selfId: string;
+  /** The session that spawned this one, from `CODEMAN_PARENT_SESSION_ID`; absent at the root. */
+  parentId?: string;
   /** Basic-auth credentials, when the server has a password. */
   auth?: CodemanCredentials;
 }
@@ -108,7 +110,12 @@ export function resolveAgentContext(
     throw new AgentGuardError('CODEMAN_SESSION_ID is not set; cannot tell which session is me.');
   }
   const credentials = credentialsFrom(env, envFile());
-  return { apiUrl, selfId, auth: credentials.password ? credentials : undefined };
+  return {
+    apiUrl,
+    selfId,
+    ...(env.CODEMAN_PARENT_SESSION_ID?.trim() ? { parentId: env.CODEMAN_PARENT_SESSION_ID.trim() } : {}),
+    auth: credentials.password ? credentials : undefined,
+  };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -197,6 +204,12 @@ export function buildInterruptBody(clientId: string, seq: number): Record<string
 export function defaultClientId(selfId: string, suffix = ''): string {
   return `codeman-agent-cli-${selfId.slice(0, 8)}${suffix ? `-${suffix}` : ''}`;
 }
+
+/**
+ * The one line `post --wake`, `report` and MCP `post_message`'s wake option type into
+ * the receiver: mail is stored, not typed, so an idle agent has to be asked once.
+ */
+export const INBOX_WAKE_NUDGE = 'You have new inbox mail. Run `codeman agent inbox`, handle it, and ack it.';
 
 /**
  * Strip a terminal buffer for humans: the shared ANSI strip (CSI, OSC such as window
@@ -1265,26 +1278,150 @@ export async function agentAssign(deps: AgentDeps, options: AssignOptions): Prom
   return results.every((result) => result.ok) ? EXIT.ok : EXIT.error;
 }
 
-/** `agent post` — store a message in another session's inbox. Never types into its pane. */
-export async function agentPost(deps: AgentDeps, options: { id: string; text: string }): Promise<number> {
+/** The inbox POST's data, shared by `post` and `report`. */
+interface InboxPostData {
+  message?: InboxMessageRow;
+  pending?: number;
+  unseen?: number;
+}
+
+type InboxPostOutcome =
+  | { ok: true; data: InboxPostData | undefined; woken: boolean; wakeError?: string }
+  | { ok: false; message: string };
+
+/**
+ * Store `text` in `targetId`'s inbox and, when asked, type the one-line wake nudge.
+ * The nudge is best-effort: the message is already durable, so a wake that cannot be
+ * delivered is reported in the result instead of failing the post.
+ */
+async function postToInbox(deps: AgentDeps, targetId: string, text: string, wake: boolean): Promise<InboxPostOutcome> {
+  const res = await deps.request(deps.ctx, {
+    method: 'POST',
+    path: `/api/v1/sessions/${encodeURIComponent(targetId)}/inbox`,
+    body: { text },
+  });
+  // 409 = the receiver's inbox is full; nothing was stored. Passed through as an error.
+  if (!res.json?.success) return { ok: false, message: describeFailure(res) };
+  const data = res.json.data as InboxPostData | undefined;
+  if (!wake) return { ok: true, data, woken: false };
+
+  const startedAt = (deps.now ?? Date.now)();
+  try {
+    const send = await deps.request(deps.ctx, {
+      method: 'POST',
+      path: `/api/v1/sessions/${encodeURIComponent(targetId)}/input`,
+      body: buildSendBody(INBOX_WAKE_NUDGE, {
+        enter: true,
+        clientId: defaultClientId(deps.ctx.selfId, `post-${startedAt}`),
+        seq: startedAt,
+      }),
+    });
+    const sendData = send.json?.data as
+      | { delivered?: boolean; duplicate?: boolean; buffered?: boolean; dropped?: boolean }
+      | undefined;
+    const woken =
+      Boolean(send.json?.success) && !sendData?.dropped && !sendData?.duplicate && sendData?.delivered !== false;
+    if (woken) return { ok: true, data, woken: true };
+    return {
+      ok: true,
+      data,
+      woken: false,
+      wakeError: send.json?.success
+        ? sendData?.duplicate
+          ? 'the wake nudge was a duplicate; nothing was typed'
+          : 'the wake nudge was not delivered (pane exited or the host is asleep without buffering)'
+        : describeFailure(send),
+    };
+  } catch (err) {
+    return { ok: true, data, woken: false, wakeError: describeRequestError(err) };
+  }
+}
+
+export interface PostOptions {
+  /** Target session, full id or the 8-character prefix `agent ls` prints. */
+  id: string;
+  text: string;
+  /** After storing, type the one-line nudge so an idle receiver reads its inbox now. */
+  wake?: boolean;
+}
+
+/** `agent post` — store a message in another session's inbox. */
+export async function agentPost(deps: AgentDeps, options: PostOptions): Promise<number> {
   if (options.text.length === 0) return fail(deps, 'refusing: empty message', EXIT.refused);
   const target = await resolveSessionId(deps, options.id);
   if ('error' in target) return fail(deps, target.error, target.code);
-  const res = await deps.request(deps.ctx, {
-    method: 'POST',
-    path: `/api/v1/sessions/${encodeURIComponent(target.id)}/inbox`,
-    body: { text: options.text },
-  });
-  // 409 = the receiver's inbox is full; nothing was stored. Passed through as an error.
-  if (!res.json?.success) return fail(deps, describeFailure(res));
-  const data = res.json.data as { message?: InboxMessageRow; pending?: number; unseen?: number } | undefined;
-  if (deps.json) emitJson(deps, data ?? {});
-  else
+  const posted = await postToInbox(deps, target.id, options.text, Boolean(options.wake));
+  if (!posted.ok) return fail(deps, posted.message);
+  const data = posted.data;
+  if (deps.json) {
+    emitJson(
+      deps,
+      options.wake
+        ? {
+            ...(data ?? {}),
+            woken: posted.woken,
+            ...(posted.wakeError ? { wake_error: posted.wakeError } : {}),
+          }
+        : (data ?? {})
+    );
+  } else {
+    const wakeNote = options.wake ? (posted.woken ? '; receiver woken' : '; wake not delivered') : '';
     deps.io.out(
       palette.ok(
-        `${GLYPH.ok} posted to ${target.id.slice(0, 8)} (${data?.pending ?? '?'} pending, ${data?.unseen ?? '?'} unseen)`
+        `${GLYPH.ok} posted to ${target.id.slice(0, 8)} (${data?.pending ?? '?'} pending, ${data?.unseen ?? '?'} unseen${wakeNote})`
       )
     );
+  }
+  if (posted.wakeError) deps.io.err(palette.err(`${GLYPH.fail} stored, but ${posted.wakeError}`));
+  return EXIT.ok;
+}
+
+export interface ReportOptions {
+  text: string;
+  /** Explicit target; defaults to `CODEMAN_PARENT_SESSION_ID`. */
+  to?: string;
+  /** Wake the target after storing (default true; `--no-wake` stores only). */
+  wake?: boolean;
+}
+
+/**
+ * `agent report` — the worker's finish line: post the report to the lead, then type the
+ * one-line nudge so the lead sees it now. Target order is `--to`, then
+ * `CODEMAN_PARENT_SESSION_ID` (exported into every spawned pane); with neither, refuse
+ * with the fix instead of guessing an id.
+ */
+export async function agentReport(deps: AgentDeps, options: ReportOptions): Promise<number> {
+  if (options.text.length === 0) return fail(deps, 'refusing: empty report', EXIT.refused);
+  const raw = options.to?.trim() || deps.ctx.parentId;
+  if (!raw) {
+    return fail(
+      deps,
+      'refusing: no report target — pass --to <id> (CODEMAN_PARENT_SESSION_ID is not set in this pane)',
+      EXIT.refused
+    );
+  }
+  const target = await resolveSessionId(deps, raw);
+  if ('error' in target) return fail(deps, target.error, target.code);
+  const wake = options.wake !== false;
+  const posted = await postToInbox(deps, target.id, options.text, wake);
+  if (!posted.ok) return fail(deps, posted.message);
+  const data = posted.data;
+  if (deps.json) {
+    emitJson(deps, {
+      ...(data ?? {}),
+      target: target.id,
+      woken: posted.woken,
+      ...(posted.wakeError ? { wake_error: posted.wakeError } : {}),
+    });
+  } else {
+    const tail = wake ? (posted.woken ? ', lead woken' : ', wake not delivered') : ', stored only (no wake)';
+    deps.io.out(
+      palette.ok(
+        `${GLYPH.ok} report posted to ${target.id.slice(0, 8)} (${data?.pending ?? '?'} pending, ${data?.unseen ?? '?'} unseen${tail})`
+      )
+    );
+  }
+  if (posted.wakeError) deps.io.err(palette.err(`${GLYPH.fail} report stored, but ${posted.wakeError}`));
   return EXIT.ok;
 }
 

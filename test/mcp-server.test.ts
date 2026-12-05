@@ -30,6 +30,7 @@ import {
   type McpConfig,
 } from '../src/mcp-server.js';
 import type { ApiRequest, ApiResponse, RequestOptions } from '../src/cli-agent.js';
+import { INBOX_WAKE_NUDGE } from '../src/cli-agent.js';
 import { MAX_MESSAGE_BYTES } from '../src/web/agent-inbox.js';
 
 const MODERN_META = {
@@ -279,6 +280,8 @@ describe('tool definitions', () => {
       expect(byName[readOnly].annotations.readOnlyHint, readOnly).toBe(true);
     }
     expect(byName.post_message.annotations.readOnlyHint).toBe(false);
+    const wake = (byName.post_message.inputSchema.properties as Record<string, Record<string, unknown>>).wake;
+    expect(wake).toMatchObject({ type: 'boolean', default: false });
     expect(byName.ack_inbox.annotations.destructiveHint).toBe(true);
     expect(byName.delete_session.annotations.destructiveHint).toBe(true);
   });
@@ -549,6 +552,45 @@ describe('the tools', () => {
     expect(result.structured).toMatchObject({ session_id: USERS, pending: 1, unseen: 1 });
     const post = calls.find((c) => c.method === 'POST' && c.path === `/api/v1/sessions/${USERS}/inbox`);
     expect(post?.body).toEqual({ text: 'context for later' });
+    expect(calls.some((c) => c.path.endsWith('/input'))).toBe(false);
+  });
+
+  it('post_message wake stores the text, then sends one nudge through the input route', async () => {
+    const fake = fakeCodeman(undefined, {
+      [`POST /api/v1/sessions/${USERS}/inbox`]: () => ok({ sessionId: USERS, pending: 1, unseen: 1 }),
+    });
+    const { tools, calls } = runner(config({ selfId: SELF, allowAnySession: true }), fake);
+    const result = await tools.run('post_message', { session_id: USERS, text: 'work is done', wake: true });
+
+    expect(result.structured).toMatchObject({ session_id: USERS, pending: 1, unseen: 1, woken: true });
+    const posts = calls.filter((c) => c.method === 'POST');
+    expect(posts.map((c) => c.path)).toEqual([`/api/v1/sessions/${USERS}/inbox`, `/api/v1/sessions/${USERS}/input`]);
+    expect(posts[1].body).toEqual({
+      input: `${INBOX_WAKE_NUDGE}\r`,
+      useMux: true,
+      clientId: 'c',
+      seq: 1,
+    });
+  });
+
+  it('post_message wake obeys the control allowlist; storing alone stays open', async () => {
+    const { tools, calls } = runner(config({ selfId: SELF }));
+    const denied = await tools.run('post_message', { session_id: USERS, text: 'x', wake: true });
+    expect(denied.isError).toBe(true);
+    expect(denied.text).toContain('--allow-any-session');
+    expect(calls.filter((c) => c.method === 'POST')).toEqual([]);
+  });
+
+  it('post_message wake keeps the message and reports woken:false when the nudge fails', async () => {
+    const fake = fakeCodeman(undefined, {
+      [`POST /api/v1/sessions/${USERS}/inbox`]: () => ok({ sessionId: USERS, pending: 1, unseen: 1 }),
+      [`POST /api/v1/sessions/${USERS}/input`]: () => ok({ delivered: false }),
+    });
+    const { tools } = runner(config({ selfId: SELF, allowAnySession: true }), fake);
+    const result = await tools.run('post_message', { session_id: USERS, text: 'x', wake: true });
+    expect(result.isError).toBe(false);
+    expect(result.structured).toMatchObject({ session_id: USERS, pending: 1, woken: false });
+    expect(String(result.structured?.wake_error)).toContain('not delivered');
   });
 
   it('ack_inbox removes ids from the calling session only', async () => {

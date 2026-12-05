@@ -40,6 +40,7 @@ import {
   describeFailure,
   describeRequestError,
   httpRequest,
+  INBOX_WAKE_NUDGE,
   inputRefusal,
   isSelfSession,
   MIN_ID_PREFIX_LENGTH,
@@ -103,7 +104,8 @@ const SERVER_INSTRUCTIONS =
   'and delete_session for every worker you started. Sessions you did not start can be listed and read but not ' +
   'prompted, interrupted or deleted, unless the user started this server with --allow-any-session. ' +
   'Check read_inbox at the start of a task and before reporting done; post_message leaves mail for another ' +
-  'session without typing into its pane, and ack_inbox clears what you handled. ' +
+  'session without typing into its pane (wake: true adds one nudge that asks it to read the inbox now), and ' +
+  'ack_inbox clears what you handled. ' +
   'assign_task fans one brief out to several sessions: it stores the brief in each inbox, then starts each turn ' +
   'with a one-line prompt (post_only stores without starting a turn).';
 
@@ -415,7 +417,7 @@ export function buildToolDefinitions(modes: readonly string[]): ToolDefinition[]
         "Leave a message in another session's inbox without typing into its pane. It reads with read_inbox or " +
         '`codeman agent inbox`. The message stays until that receiver acknowledges it with ack_inbox, so nothing ' +
         'is lost between a read and the ack. Use this for context or a handoff; use send_prompt when the receiver ' +
-        'must act now.',
+        'must act now, or set wake to type one nudge that asks it to read the inbox.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -424,6 +426,13 @@ export function buildToolDefinitions(modes: readonly string[]): ToolDefinition[]
             type: 'string',
             minLength: 1,
             description: 'Message text; multi-line is fine. The server caps the UTF-8 size.',
+          },
+          wake: {
+            type: 'boolean',
+            default: false,
+            description:
+              'After storing the message, type one nudge into the session and press Enter so an idle agent reads ' +
+              'its inbox now. Requires the same permission as send_prompt; the default stores only.',
           },
         },
         required: ['session_id', 'text'],
@@ -1135,7 +1144,11 @@ export function createToolRunner(deps: ToolRunnerDeps) {
     async post_message(args, signal) {
       const id = readString(args, 'session_id', { required: true, max: 100 })!;
       const text = readString(args, 'text', { required: true })!;
+      const wake = readBool(args, 'wake', false);
       const row = await findSession(id, signal);
+      // A wake types into the receiver's pane, so it needs the same control permission as
+      // send_prompt. Storing alone stays open; refuse before posting when the wake is denied.
+      if (wake) guardControl(row, 'wake');
       const res = await call(
         {
           method: 'POST',
@@ -1148,13 +1161,50 @@ export function createToolRunner(deps: ToolRunnerDeps) {
       const data = res.json?.data as
         | { sessionId?: string; message?: unknown; pending?: number; unseen?: number }
         | undefined;
-      return structuredResult({
+      const result: Record<string, unknown> = {
         session_id: data?.sessionId ?? row.id,
         message: data?.message,
         pending: data?.pending,
         unseen: data?.unseen,
-        note: 'Stored; nothing was typed into its pane. It reads with read_inbox or `codeman agent inbox`.',
-      });
+      };
+      if (!wake) {
+        result.note = 'Stored; nothing was typed into its pane. It reads with read_inbox or `codeman agent inbox`.';
+        return structuredResult(result);
+      }
+
+      try {
+        const send = await call(
+          {
+            method: 'POST',
+            path: `/api/v1/sessions/${encodeURIComponent(row.id)}/input`,
+            body: buildSendBody(INBOX_WAKE_NUDGE, { enter: true, clientId: deps.clientId, seq: nextSeq() }),
+          },
+          signal
+        );
+        const sendData = send.json?.data as
+          | { delivered?: boolean; duplicate?: boolean; buffered?: boolean; dropped?: boolean }
+          | undefined;
+        const woken =
+          Boolean(send.json?.success) && !sendData?.dropped && !sendData?.duplicate && sendData?.delivered !== false;
+        result.woken = woken;
+        if (woken) {
+          result.note = 'Stored and the receiver was nudged to read its inbox now; it removes the mail with ack_inbox.';
+        } else {
+          result.note =
+            'Stored, but the nudge was not delivered; the message waits until the receiver reads its inbox.';
+          result.wake_error = send.json?.success
+            ? sendData?.duplicate
+              ? 'the wake nudge was a duplicate; nothing was typed'
+              : 'the wake nudge was not delivered (pane exited or the host is asleep without buffering)'
+            : describeFailure(send);
+        }
+      } catch (err) {
+        if (signal?.aborted || !(err instanceof ToolError)) throw err;
+        result.woken = false;
+        result.wake_error = err.message;
+        result.note = 'Stored, but the nudge was not delivered; the message waits until the receiver reads its inbox.';
+      }
+      return structuredResult(result);
     },
 
     async ack_inbox(args, signal) {

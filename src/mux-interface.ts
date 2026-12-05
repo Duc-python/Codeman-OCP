@@ -143,6 +143,8 @@ export interface CreateSessionOptions {
   keepWarm?: boolean;
   /** Spawned by another session: it does not inherit the keep-warm app default (`keepWarmOn`). */
   spawnedByAgent?: boolean;
+  /** The spawning session, exported as `CODEMAN_PARENT_SESSION_ID` for `agent report`. */
+  parentSessionId?: string;
   /** tmux history-limit (scrollback lines) allocated when this session is created. */
   historyLimit?: number;
   /** Remote execution metadata for local tmux sessions wrapping SSH */
@@ -203,6 +205,8 @@ export interface RespawnPaneOptions {
   keepWarm?: boolean;
   /** Spawned by another session (see CreateSessionOptions). */
   spawnedByAgent?: boolean;
+  /** The spawning session, exported as `CODEMAN_PARENT_SESSION_ID` (see CreateSessionOptions). */
+  parentSessionId?: string;
   /** Original tmux history-limit retained for config parity; respawn cannot resize the existing pane. */
   historyLimit?: number;
   /** Remote execution metadata for local tmux sessions wrapping SSH */
