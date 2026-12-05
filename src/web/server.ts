@@ -132,6 +132,7 @@ import { intentStore } from '../intent-store.js';
 import { agentInbox } from './agent-inbox.js';
 import { agentInboxPersistence } from './agent-inbox-persistence.js';
 import { InboxWakeService } from './agent-inbox-wake.js';
+import { AutoReportService } from './agent-auto-report.js';
 import { AI_CHECK_MODEL } from '../config/ai-defaults.js';
 import { approvalInbox } from './approval-inbox.js';
 import { SCREEN_BLOCKED_SOURCE } from './screen-blocked.js';
@@ -566,6 +567,64 @@ export class WebServer extends EventEmitter {
     void this.inboxWake
       .maybeWake(session.id)
       .catch((err) => console.warn(`[InboxWake] ${session.id.slice(0, 8)}: ${getErrorMessage(err)}`));
+  }
+  /**
+   * Auto-report a finished child turn to the parent (`agentAutoReport`; absent = ON
+   * for a session with a parent, OFF without one). Every port reads `this.*` lazily,
+   * so a bare WebServer built by a test can still construct this field. A session
+   * without a parent returns before any setting, transcript or inbox read.
+   */
+  private readonly autoReport = new AutoReportService({
+    setting: async () => {
+      const value = (await this.readSettings()).agentAutoReport;
+      return typeof value === 'boolean' ? value : undefined;
+    },
+    session: (id) => {
+      const session = this.sessions.get(id);
+      if (!session) return undefined;
+      return {
+        parentSessionId: session.parentSessionId,
+        name: session.name,
+        keepAliveTurn: session.keepAliveTurnActive,
+      };
+    },
+    idle: (id) => {
+      const session = this.sessions.get(id);
+      return !!session && session.isIdle() && !session.isWorking;
+    },
+    // The same per-CLI transcript reader the response viewer and `codeman agent read`
+    // use; this feature never walks a transcript itself. Empty when routes were never
+    // registered (a bare test server) or the CLI keeps no readable transcript.
+    lastResponse: async (id) => {
+      const session = this.sessions.get(id);
+      if (!session || !this.lastResponseFor) return '';
+      try {
+        return (await this.lastResponseFor(session)).text;
+      } catch {
+        return '';
+      }
+    },
+    post: (parentId, fromId, text) => {
+      // The inbox route refuses a receiver that is no longer live (findSessionOrFail),
+      // and posting here would otherwise leave mail no reader can reach.
+      if (!this.sessions.has(parentId)) return { ok: false, reason: 'no-parent-session' };
+      const result = agentInbox.post(parentId, fromId, text);
+      // The same post-trigger the inbox route fires: a parent parked on
+      // `GET …/inbox?wait` must be released by this report, not left until timeout.
+      if (result.ok) sessionWaits.notifyInbox(parentId);
+      return result;
+    },
+    wakeInbox: (parentId) => {
+      const parent = this.sessions.get(parentId);
+      if (parent) this.wakeInboxForSession(parent);
+    },
+    log: (message) => console.warn(message),
+  });
+  /** Public entry for the idle listener; fire-and-forget so a transcript read never blocks the event. */
+  autoReportForSession(session: Session): void {
+    void this.autoReport
+      .maybeReport(session.id)
+      .catch((err) => console.warn(`[AutoReport] ${session.id.slice(0, 8)}: ${getErrorMessage(err)}`));
   }
   private sse: SseStreamManager;
   private store = getStore();
@@ -2022,8 +2081,9 @@ export class WebServer extends EventEmitter {
     // to 4 KB of the user's buffered keystrokes.
     this.remoteWake?.drop(sessionId);
     // Optional for the bare `Object.create(WebServer.prototype)` objects tests build
-    // for this path; a constructed server always has the service.
+    // for this path; a constructed server always has the services.
     this.inboxWake?.forget(sessionId);
+    this.autoReport?.forget(sessionId);
 
     this.broadcast(SseEvent.SessionDeleted, { id: sessionId });
   }
@@ -2385,6 +2445,7 @@ export class WebServer extends EventEmitter {
     return {
       broadcast: this.broadcast.bind(this),
       keepWarmSchedule: (id: string) => void this.keepWarmService.schedule(id),
+      autoReport: (session: Session) => this.autoReportForSession(session),
       inboxWake: (session: Session) => this.wakeInboxForSession(session),
       batchTerminalData: this.batchTerminalData.bind(this),
       batchTaskUpdate: this.batchTaskUpdate.bind(this),

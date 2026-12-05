@@ -1699,6 +1699,16 @@ export const SettingsUpdateSchema = z
      */
     agentInboxWake: z.boolean().optional(),
     /**
+     * Auto-report a finished child turn to the parent's inbox. SYNCED. Default is ON
+     * for a session that has a `parentSessionId` (an agent-spawned worker) and OFF for
+     * every session without one; an explicit false disables it. On a real idle
+     * transition the server posts `[auto-report] <name> finished a turn` plus the last
+     * response (capped at 4 KiB) to the parent, once per distinct response, then
+     * evaluates the parent's inbox wake. Keep-alive turns and empty responses are
+     * skipped, and a failed post is logged once and not retried for that response.
+     */
+    agentAutoReport: z.boolean().optional(),
+    /**
      * Experimental agent coordination (src/web/routes/agent-session-routes.ts): bounded
      * inspection and the guarded stage/submit routes behind `codeman agent inspect|stage|submit`.
      * SYNCED, default OFF: the routes are labeled experimental and may change in a minor or
