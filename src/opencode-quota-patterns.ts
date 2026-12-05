@@ -25,8 +25,14 @@ export type OpenCodeFailureKind = 'quota' | 'rate_limit' | 'proxy_dead' | 'auth'
 
 export interface OpenCodeFailureDetection {
   kind: OpenCodeFailureKind;
-  /** The line that matched, trimmed for logs/UI. */
+  /** A short, human-readable snippet around the match, for logs/UI/report notes. */
   matched: string;
+  /**
+   * Stable dedupe key for this failure. Terminal repaints glue a whole screen
+   * into one line and vary the text around the match, so `matched` itself is
+   * not a safe key; the matched phrase plus the kind is.
+   */
+  key: string;
 }
 
 /** Phrases specific enough to match anywhere on the line. */
@@ -34,6 +40,10 @@ const STRONG_QUOTA = [
   /free usage limit reached/i,
   /freeusagelimiterror/i,
   /connect a provider or subscribe/i,
+  // OpenCode 2.4.5 rewrote the wall: "You've used today's free messages. They
+  // reset at 7:00 AM · 12/6/2026." (the old `Free usage limit reached…` text is
+  // gone from the TUI). Both belong here; the reset time is machine-local.
+  /used (?:today'?s|your) free messages/i,
   /insufficient_quota/i,
   /quota exceeded/i,
   /exceeded your current quota/i,
@@ -66,14 +76,42 @@ const AUTH = /(?:Invalid credential|authentication_error|authentication failed|\
 const ERROR_CONTEXT =
   /(?:^|\s)[!✖×■]|^\s*(?:error|failed|failure)\b|\berror:|\bECONNREFUSED\b|\bETIMEDOUT\b|\bauthentication_error\b|\bInvalid credential\b|\b429 Too Many Requests\b/i;
 
-function classifyLine(line: string): OpenCodeFailureKind | null {
-  if (STRONG_QUOTA.some((pattern) => pattern.test(line))) return 'quota';
-  if (OCP_START_FAILURE.test(line)) return 'proxy_dead';
+interface ClassifiedLine {
+  kind: OpenCodeFailureKind;
+  /** The exact phrase that triggered the classification. */
+  hit: string;
+}
+
+function classifyLine(line: string): ClassifiedLine | null {
+  for (const pattern of STRONG_QUOTA) {
+    const match = pattern.exec(line);
+    if (match) return { kind: 'quota', hit: match[0] };
+  }
+  const ocp = OCP_START_FAILURE.exec(line);
+  if (ocp) return { kind: 'proxy_dead', hit: ocp[0] };
   if (!ERROR_CONTEXT.test(line)) return null;
-  if (RATE_LIMIT.test(line)) return 'rate_limit';
-  if (PROXY_DEAD.test(line)) return 'proxy_dead';
-  if (AUTH.test(line)) return 'auth';
+  for (const [kind, pattern] of [
+    ['rate_limit', RATE_LIMIT],
+    ['proxy_dead', PROXY_DEAD],
+    ['auth', AUTH],
+  ] as const) {
+    const match = pattern.exec(line);
+    if (match) return { kind, hit: match[0] };
+  }
   return null;
+}
+
+/**
+ * A repaint can be thousands of columns wide (the whole screen concatenated),
+ * so keep a window around the match instead of the first 200 characters, which
+ * may not even contain the wall that matched.
+ */
+function matchedSnippet(line: string, hit: string): string {
+  const at = line.indexOf(hit);
+  if (at < 0) return line.slice(0, 200);
+  const start = Math.max(0, at - 60);
+  const end = Math.min(line.length, at + hit.length + 100);
+  return `${start > 0 ? '…' : ''}${line.slice(start, end).trim()}${end < line.length ? '…' : ''}`;
 }
 
 /**
@@ -82,17 +120,32 @@ function classifyLine(line: string): OpenCodeFailureKind | null {
  */
 export function detectOpenCodeFailure(text: string): OpenCodeFailureDetection | null {
   if (!text) return null;
-  const clean = text.replace(ANSI_ESCAPE_PATTERN_SIMPLE, '');
-  if (!/(?:limit|quota|429|rate|401|407|ECONN|ETIMEDOUT|proxy|credential|subscribe)/i.test(clean)) {
+  const clean = text
+    .replace(ANSI_ESCAPE_PATTERN_SIMPLE, '')
+    // Ink also writes sequences the simple CSI pattern leaves behind: charset
+    // designations (`ESC ( B`), a cursor style with an intermediate space
+    // (`ESC [ 1 q`), OSC titles, and bare two-character escapes. They glue a
+    // repaint together and leak control bytes into the UI/report note.
+    // eslint-disable-next-line no-control-regex
+    .replace(/\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[ -/]*[0-~])/g, '')
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, ' ');
+  if (!/(?:limit|quota|429|rate|401|407|ECONN|ETIMEDOUT|proxy|credential|subscribe|free messages)/i.test(clean)) {
     return null;
   }
 
   let result: OpenCodeFailureDetection | null = null;
-  for (const rawLine of clean.split(/\r?\n/)) {
+  for (const rawLine of clean.split(/\r\n|\r|\n/)) {
     const line = rawLine.trim();
     if (!line) continue;
-    const kind = classifyLine(line);
-    if (kind) result = { kind, matched: line.slice(0, 200) };
+    const classified = classifyLine(line);
+    if (classified) {
+      result = {
+        kind: classified.kind,
+        matched: matchedSnippet(line, classified.hit),
+        key: `${classified.kind}:${classified.hit.toLowerCase()}`,
+      };
+    }
   }
   return result;
 }

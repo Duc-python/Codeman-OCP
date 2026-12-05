@@ -11,6 +11,34 @@ describe('detectOpenCodeFailure', () => {
     expect(ocpStatusForFailure('quota')).toBe('limited');
   });
 
+  it('detects the OpenCode 2.4.5 free-messages wall', () => {
+    const detection = detectOpenCodeFailure(
+      [
+        "You've used today's free messages. They reset at 7:00 AM · 12/6/2026.",
+        'Upgrade to OpenCode Go → /connect · Switch model → /models',
+      ].join('\n')
+    );
+    expect(detection).toMatchObject({ kind: 'quota' });
+    expect(detection?.matched).toContain("today's free messages");
+    expect(ocpStatusForFailure('quota')).toBe('limited');
+  });
+
+  it('turns a noisy repaint into a stable key and a short snippet', () => {
+    const wall = "You've used today's free messages. They reset at 7:00 AM · 12/6/2026.";
+    // The charset designation and the cursor-style CSI with an intermediate
+    // space are what the old simple strip left behind; the spinner frames are
+    // what changes between repaints.
+    const first = `\x1b(B\x1b[1 q ⠹ New seson \x1b(B \x1b[38;5;2m ${wall} Upgrade to OpenCode Go`;
+    const second = `\x1b(B\x1b[?25l \x1b[2K • another spinner frame ${wall} \x1b(B Upgrade to OpenCode Go`;
+    const a = detectOpenCodeFailure(first);
+    const b = detectOpenCodeFailure(second);
+    expect(a?.kind).toBe('quota');
+    expect(a?.matched).not.toContain('\x1b');
+    expect(a?.matched.length).toBeLessThan(250);
+    expect(a?.matched).toContain("today's free messages");
+    expect(a?.key).toBe(b?.key);
+  });
+
   it('detects a provider 429 only on an error line', () => {
     expect(detectOpenCodeFailure('! provider error: 429 Too Many Requests from upstream')).toMatchObject({
       kind: 'rate_limit',

@@ -16,10 +16,13 @@ Codeman's settings plus OCP's own JSON commands.
   A respawn (rotation, restart, crash recovery) resumes the same conversation instead of
   OpenCode's shared "most recent session" cursor.
 - **Quota rotation.** When the pane prints OpenCode's free-usage wall (`Free usage limit
-  reached. Connect a provider or subscribe to OpenCode Go…`), a `429`, or a transport/auth
-  failure, Codeman reports the current proxy (`limited` or `dead`), picks another one
-  (excluding the current key), respawns the pane and sends the resume prompt. The default
-  prompt is `continue`.
+  reached. Connect a provider or subscribe to OpenCode Go…`, or the 2.4.5 wording
+  `You've used today's free messages…`), a `429`, or a transport/auth failure, Codeman
+  reports the current proxy (`limited` or `dead`), picks another one (excluding the current
+  key), respawns the pane and sends the resume prompt. The default prompt is `continue`.
+  A respawn replays the old transcript, so quota detection stays off until the resume
+  prompt is sent; a wall from the previous proxy cannot burn the next rotation before the
+  new proxy runs a turn.
 - **No silent fallback.** If OCP is enabled and cannot supply a proxy, the create/quick-start
   route answers `503 OCP_NOT_READY` with a `ocp doctor` hint. The session is not created
   direct. The same rule applies to boot recovery: a dead OpenCode pane stays dead rather

@@ -847,6 +847,13 @@ export class Session extends EventEmitter {
   // OCP quota rotation state. Runtime-only; the proxy KEY itself persists inside
   // _openCodeConfig and is restored with the session.
   private _openCodeQuotaRotationInFlight = false;
+  /**
+   * True from the moment a rotation respawns the pane until its resume prompt
+   * has been sent. The new pane replays the previous transcript, including the
+   * wall that triggered this rotation; that wall is not evidence about the new
+   * proxy and must not start the next rotation before the resume turn runs.
+   */
+  private _openCodeQuotaStartup = false;
   private _openCodeQuotaPending: OpenCodeFailureDetection | null = null;
   private _openCodeQuotaAttempts = 0;
   private _openCodeQuotaWindowStart = 0;
@@ -2403,10 +2410,11 @@ export class Session extends EventEmitter {
       return { ok: false, error: 'OCP is disabled in Settings' };
     }
 
-    await this._rotateOpenCodeProxy({ kind: 'quota', matched: 'manual proxy rotation' }, settings, {
-      reportCurrent: false,
-      manual: true,
-    });
+    await this._rotateOpenCodeProxy(
+      { kind: 'quota', matched: 'manual proxy rotation', key: 'quota:manual-proxy-rotation' },
+      settings,
+      { reportCurrent: false, manual: true }
+    );
     if (this._openCodeProxyStatus === 'idle') return { ok: true };
     return { ok: false, error: this._openCodeProxyLastError ?? 'Proxy rotation failed' };
   }
@@ -2484,7 +2492,7 @@ export class Session extends EventEmitter {
    * the external-CLI early return (which exists for Claude-only parsers).
    */
   private _processOpenCodeQuota(cleanData: string): void {
-    if (!supportsOcpProxy(this.mode) || this._isStopped) return;
+    if (!supportsOcpProxy(this.mode) || this._isStopped || this._openCodeQuotaStartup) return;
     const detection = detectOpenCodeFailure(cleanData);
     if (!detection) return;
     if (this._isWorking) {
@@ -2495,14 +2503,14 @@ export class Session extends EventEmitter {
   }
 
   private async _handleOpenCodeQuota(detection: OpenCodeFailureDetection): Promise<void> {
-    if (!supportsOcpProxy(this.mode) || this._isStopped) return;
+    if (!supportsOcpProxy(this.mode) || this._isStopped || this._openCodeQuotaStartup) return;
     if (this._openCodeQuotaRotationInFlight) {
       this._openCodeQuotaPending = detection;
       return;
     }
 
     const now = Date.now();
-    const dedupKey = `${detection.kind}:${detection.matched}`;
+    const dedupKey = detection.key;
     if (this._openCodeQuotaLastKey === dedupKey && now - this._openCodeQuotaLastAt < 60_000) return;
     this._openCodeQuotaLastKey = dedupKey;
     this._openCodeQuotaLastAt = now;
@@ -2603,6 +2611,10 @@ export class Session extends EventEmitter {
 
       const to = picked.proxy.key;
       this.setOpenCodeProxyKey(to);
+      // The new pane will replay the transcript that contains the wall this
+      // rotation is fixing. Ignore quota output until the resume prompt is out.
+      this._openCodeQuotaStartup = true;
+      this._openCodeQuotaPending = null;
       const restarted = await this.restartCli();
       if (!restarted) {
         this._openCodeProxyStatus = 'failed';
@@ -2621,10 +2633,19 @@ export class Session extends EventEmitter {
 
       await this.writeViaMux('\x1b');
       await new Promise((resolve) => setTimeout(resolve, 600));
+      // Drop the replayed transcript this respawn painted: the next detection
+      // must come from the resume turn, not from the wall that caused this
+      // rotation. The dedupe key is reset for the same reason, so a wall the
+      // NEW proxy returns can schedule the next (budget-limited) rotation.
+      this._terminalBuffer.clear();
+      this._pendingCleanData = '';
+      this._openCodeQuotaLastKey = null;
+      this._openCodeQuotaLastAt = 0;
       const prompt = String(settings.resumePrompt || 'continue')
         .replace(/[\r\n]+/g, ' ')
         .slice(0, 200);
       const sent = await this.writeViaMux(`${prompt}\r`);
+      this._openCodeQuotaStartup = false;
       if (!sent) {
         this._openCodeProxyStatus = 'failed';
         this._openCodeProxyLastError = 'could not send the resume prompt';
@@ -2640,6 +2661,7 @@ export class Session extends EventEmitter {
       this._openCodeProxyLastError = getErrorMessage(error);
       this._emitOpenCodeProxyEvent('openCodeProxyFailed', { error: this._openCodeProxyLastError });
     } finally {
+      this._openCodeQuotaStartup = false;
       this._openCodeQuotaRotationInFlight = false;
       const pending = this._openCodeQuotaPending;
       this._openCodeQuotaPending = null;
@@ -2647,7 +2669,12 @@ export class Session extends EventEmitter {
     }
   }
 
-  /** Wait for the respawned TUI to paint its composer glyph AFTER the respawn. */
+  /**
+   * Wait for the respawned TUI to paint its composer bottom edge (`╹▀▀▀`)
+   * AFTER the respawn. The `┃` bar is not enough: OpenCode also prefixes the
+   * replayed transcript's user messages with it, so an old buffer would read
+   * as ready before the new composer exists.
+   */
   private async _waitForOpenCodeTuiReady(timeoutMs: number): Promise<boolean> {
     const started = Date.now();
     while (Date.now() - started < timeoutMs) {
@@ -2656,7 +2683,7 @@ export class Session extends EventEmitter {
       // the dead pane, and its error text still counts as activity, so a dead
       // pane must fail the wait rather than accept the OLD composer glyph.
       if (this._muxSession && this._mux?.isPaneDead(this._muxSession.muxName)) return false;
-      if (this._terminalBuffer.value.includes('┃') && this._lastActivityAt >= started) return true;
+      if (this._terminalBuffer.value.includes('╹') && this._lastActivityAt >= started) return true;
       await new Promise((resolve) => setTimeout(resolve, 250));
     }
     return false;
@@ -2677,9 +2704,11 @@ export class Session extends EventEmitter {
     this._openCodeQuotaRetryTimer = setTimeout(() => {
       this._openCodeQuotaRetryTimer = null;
       if (this._isStopped) return;
-      void this._rotateOpenCodeProxy({ kind: 'quota', matched: 'scheduled proxy retry' }, settings, {
-        reportCurrent: false,
-      });
+      void this._rotateOpenCodeProxy(
+        { kind: 'quota', matched: 'scheduled proxy retry', key: 'quota:scheduled-proxy-retry' },
+        settings,
+        { reportCurrent: false }
+      );
     }, delay);
     this._openCodeQuotaRetryTimer.unref?.();
   }
@@ -3188,6 +3217,11 @@ export class Session extends EventEmitter {
       return false;
     }
     this._pendingEnvUnsets.clear();
+    // A relaunch in the same pane: the old process's output is no longer what
+    // the pane shows. Keeping it lets an old composer glyph pass the readiness
+    // wait and sends the resume prompt into the new TUI's loading screen.
+    this._terminalBuffer.clear();
+    this._pendingCleanData = '';
     // A relaunch in the same pane, so any exit observed of the previous command
     // is history. Without this the caller's persist-and-broadcast writes the old
     // exit straight back onto a session that is running again.
