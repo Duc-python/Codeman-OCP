@@ -100,7 +100,9 @@ const SERVER_INSTRUCTIONS =
   "and shells in persistent tmux sessions on the user's machine, shown as tabs in a web dashboard. Typical flow: " +
   'start_session (one fresh case per worker that edits files), send_prompt, then wait_for_session or read_output, ' +
   'and delete_session for every worker you started. Sessions you did not start can be listed and read but not ' +
-  'prompted, interrupted or deleted, unless the user started this server with --allow-any-session.';
+  'prompted, interrupted or deleted, unless the user started this server with --allow-any-session. ' +
+  'Check read_inbox at the start of a task and before reporting done; post_message leaves mail for another ' +
+  'session without typing into its pane, and ack_inbox clears what you handled.';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Configuration
@@ -174,6 +176,12 @@ const sessionIdProperty = {
   type: 'string',
   minLength: MIN_ID_PREFIX_LENGTH,
   description: 'Session id from list_sessions or start_session (the full id, or its first 8 characters).',
+};
+
+const optionalSessionIdProperty = {
+  type: 'string',
+  minLength: MIN_ID_PREFIX_LENGTH,
+  description: 'Session id; omit to use the Codeman session this MCP server runs inside.',
 };
 
 const timeoutProperty = {
@@ -327,6 +335,76 @@ export function buildToolDefinitions(modes: readonly string[]): ToolDefinition[]
         additionalProperties: false,
       },
       annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    {
+      name: 'read_inbox',
+      title: 'Read an agent inbox',
+      description:
+        'Read pending messages for a session. With no session_id it reads the inbox of the Codeman session this ' +
+        'MCP server runs inside. Reading your own inbox marks messages seen; reading another session is a peek. ' +
+        'Use wait_ms to block until a new unseen message arrives, then ack_inbox once handled. Call this at the ' +
+        'start of a task and before reporting done so mail from other agents is not missed.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          session_id: optionalSessionIdProperty,
+          wait_ms: {
+            type: 'integer',
+            minimum: 0,
+            maximum: MAX_WAIT_MS,
+            default: 0,
+            description:
+              'Block up to this many ms for a new unseen message (0 = return now). Keep it under your own tool-call timeout; call again to keep waiting.',
+          },
+        },
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    {
+      name: 'post_message',
+      title: 'Post to an agent inbox',
+      description:
+        "Leave a message in another session's inbox without typing into its pane. It reads with read_inbox or " +
+        '`codeman agent inbox`. The message stays until that receiver acknowledges it with ack_inbox, so nothing ' +
+        'is lost between a read and the ack. Use this for context or a handoff; use send_prompt when the receiver ' +
+        'must act now.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          session_id: sessionIdProperty,
+          text: {
+            type: 'string',
+            minLength: 1,
+            description: 'Message text; multi-line is fine. The server caps the UTF-8 size.',
+          },
+        },
+        required: ['session_id', 'text'],
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    },
+    {
+      name: 'ack_inbox',
+      title: 'Acknowledge inbox messages',
+      description:
+        'Remove messages from your own inbox by id after handling them. Only the receiving session may ack; ' +
+        'reading another session is a peek and never marks its mail seen.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          session_id: optionalSessionIdProperty,
+          message_ids: {
+            type: 'array',
+            items: { type: 'string' },
+            minItems: 1,
+            description: 'Message ids returned by read_inbox.',
+          },
+        },
+        required: ['message_ids'],
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
     {
       name: 'interrupt_session',
@@ -548,6 +626,16 @@ export function createToolRunner(deps: ToolRunnerDeps) {
           'you to drive their existing sessions, they can restart this MCP server with --allow-any-session.'
       );
     }
+  }
+
+  /** The inbox's session: an explicit id, or the pane this MCP server runs inside. */
+  function inboxSessionId(args: Record<string, unknown>): string {
+    const id = readString(args, 'session_id', { max: 100 });
+    if (id) return id;
+    if (config.selfId) return config.selfId;
+    throw new ToolError(
+      'session_id is required when this MCP server is not running inside a Codeman session (CODEMAN_MUX=1).'
+    );
   }
 
   async function waitCall(
@@ -800,6 +888,114 @@ export function createToolRunner(deps: ToolRunnerDeps) {
         return { text: 'Nothing to read yet (no answer, or none the server could cut out). Try source terminal.' };
       }
       return { text: readableText(raw, source === 'conversation' ? 'tail' : 'head') };
+    },
+
+    async read_inbox(args, signal) {
+      const id = inboxSessionId(args);
+      const waitMs = readInt(args, 'wait_ms', 0, 0, MAX_WAIT_MS);
+      const row = await findSession(id, signal);
+      const query: Record<string, string | number | undefined> = {};
+      if (waitMs > 0) query.wait = waitMs;
+      const res = await call(
+        {
+          method: 'GET',
+          path: `/api/v1/sessions/${encodeURIComponent(row.id)}/inbox`,
+          query,
+          ...(waitMs > 0 ? { timeoutMs: waitMs + 10_000 } : {}),
+        },
+        signal
+      );
+      ensureOk(res);
+      const data = res.json?.data as
+        | {
+            sessionId?: string;
+            receiver?: boolean;
+            messages?: unknown[];
+            pending?: number;
+            unseen?: number;
+            wait?: WaitResult;
+          }
+        | undefined;
+      const messages = data?.messages ?? [];
+      const result: Record<string, unknown> = {
+        session_id: data?.sessionId ?? row.id,
+        receiver: data?.receiver === true,
+        messages,
+        pending: data?.pending ?? messages.length,
+        unseen: data?.unseen ?? 0,
+      };
+      if (waitMs > 0) {
+        const outcome = waitOutcome(data?.wait);
+        result.outcome = outcome;
+        if (outcome === 'timed_out') {
+          result.note = 'No new message before the wait expired: call read_inbox again to keep waiting.';
+        } else if (outcome === 'ended') {
+          result.note = 'The session ended while waiting.';
+        } else {
+          result.note = 'New mail arrived: handle it, then ack_inbox.';
+        }
+      } else if (messages.length === 0) {
+        result.note = 'Inbox empty.';
+      } else {
+        result.note = 'Messages stay until ack_inbox removes them.';
+      }
+      return structuredResult(result);
+    },
+
+    async post_message(args, signal) {
+      const id = readString(args, 'session_id', { required: true, max: 100 })!;
+      const text = readString(args, 'text', { required: true })!;
+      const row = await findSession(id, signal);
+      const res = await call(
+        {
+          method: 'POST',
+          path: `/api/v1/sessions/${encodeURIComponent(row.id)}/inbox`,
+          body: { text },
+        },
+        signal
+      );
+      ensureOk(res);
+      const data = res.json?.data as
+        | { sessionId?: string; message?: unknown; pending?: number; unseen?: number }
+        | undefined;
+      return structuredResult({
+        session_id: data?.sessionId ?? row.id,
+        message: data?.message,
+        pending: data?.pending,
+        unseen: data?.unseen,
+        note: 'Stored; nothing was typed into its pane. It reads with read_inbox or `codeman agent inbox`.',
+      });
+    },
+
+    async ack_inbox(args, signal) {
+      const rawIds = args.message_ids;
+      if (!Array.isArray(rawIds) || rawIds.length === 0) {
+        throw new ToolError('message_ids must be a non-empty array of message ids');
+      }
+      const ids = rawIds.map((value) => {
+        if (typeof value !== 'string' || value.length === 0) {
+          throw new ToolError('message_ids entries must be non-empty strings');
+        }
+        return value;
+      });
+      const id = inboxSessionId(args);
+      const row = await findSession(id, signal);
+      const res = await call(
+        {
+          method: 'POST',
+          path: `/api/v1/sessions/${encodeURIComponent(row.id)}/inbox/ack`,
+          body: { ids },
+        },
+        signal
+      );
+      ensureOk(res);
+      const data = res.json?.data as { removed?: number; pending?: number; unseen?: number } | undefined;
+      return structuredResult({
+        session_id: row.id,
+        removed: data?.removed ?? 0,
+        pending: data?.pending ?? 0,
+        unseen: data?.unseen ?? 0,
+      });
     },
 
     async interrupt_session(args, signal) {

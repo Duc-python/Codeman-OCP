@@ -1,6 +1,6 @@
 /**
  * @fileoverview `codeman mcp` (src/mcp-server.ts): the dual-era MCP protocol core, the
- * seven tools against a recording fake transport, and one end-to-end run of the real
+ * ten tools against a recording fake transport, and one end-to-end run of the real
  * CLI over stdio against a local fake Codeman.
  *
  * Pinned invariants: no guessed URL (unconfigured = tools answer how to configure, list
@@ -165,7 +165,7 @@ describe('protocol: both eras', () => {
     expect(out[0]).toMatchObject({ id: 4, error: { code: RPC_ERROR.invalidParams } });
   });
 
-  it('lists the same seven tools in a fixed order, decorated for the era', async () => {
+  it('lists the same ten tools in a fixed order, decorated for the era', async () => {
     const { out, send } = server();
     await send({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
     await send({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: { _meta: MODERN_META } });
@@ -177,6 +177,9 @@ describe('protocol: both eras', () => {
       'send_prompt',
       'wait_for_session',
       'read_output',
+      'read_inbox',
+      'post_message',
+      'ack_inbox',
       'interrupt_session',
       'delete_session',
     ];
@@ -270,9 +273,11 @@ describe('tool definitions', () => {
       expect(tool.annotations.openWorldHint).toBe(false);
     }
     const byName = Object.fromEntries(buildToolDefinitions(['claude']).map((t) => [t.name, t]));
-    for (const readOnly of ['list_sessions', 'wait_for_session', 'read_output']) {
+    for (const readOnly of ['list_sessions', 'wait_for_session', 'read_output', 'read_inbox']) {
       expect(byName[readOnly].annotations.readOnlyHint, readOnly).toBe(true);
     }
+    expect(byName.post_message.annotations.readOnlyHint).toBe(false);
+    expect(byName.ack_inbox.annotations.destructiveHint).toBe(true);
     expect(byName.delete_session.annotations.destructiveHint).toBe(true);
   });
 
@@ -485,6 +490,82 @@ describe('the tools', () => {
     const fake = fakeCodeman(undefined, { 'GET /api/v1/sessions/*': () => ok({ text: '' }) });
     const result = await runner(config(), fake).tools.run('read_output', { session_id: USERS });
     expect(result.text).toContain('source terminal');
+  });
+
+  it('read_inbox defaults to the calling session and returns its mail', async () => {
+    const fake = fakeCodeman(undefined, {
+      [`GET /api/v1/sessions/${SELF}/inbox`]: () =>
+        ok({
+          sessionId: SELF,
+          receiver: true,
+          messages: [{ id: 'm1', from: USERS, text: 'please review', seen: false }],
+          pending: 1,
+          unseen: 1,
+        }),
+    });
+    const { tools, calls } = runner(config({ selfId: SELF }), fake);
+    const result = await tools.run('read_inbox', {});
+    expect(result.structured).toMatchObject({
+      session_id: SELF,
+      receiver: true,
+      pending: 1,
+      unseen: 1,
+      messages: [{ id: 'm1', text: 'please review' }],
+    });
+    expect(calls.some((c) => c.method === 'GET' && c.path === `/api/v1/sessions/${SELF}/inbox`)).toBe(true);
+  });
+
+  it('read_inbox waits with the requested timeout and reports a timeout', async () => {
+    const fake = fakeCodeman(undefined, {
+      [`GET /api/v1/sessions/${SELF}/inbox`]: () =>
+        ok({ sessionId: SELF, receiver: true, messages: [], pending: 0, unseen: 0, wait: { timedOut: true } }),
+    });
+    const { tools, calls } = runner(config({ selfId: SELF }), fake);
+    const result = await tools.run('read_inbox', { wait_ms: 1000 });
+    expect(result.structured).toMatchObject({ outcome: 'timed_out', pending: 0 });
+    expect(calls.at(-1)?.query).toMatchObject({ wait: 1000 });
+  });
+
+  it('read_inbox requires a session id outside a Codeman pane', async () => {
+    const result = await runner(config()).tools.run('read_inbox', {});
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain('session_id is required');
+  });
+
+  it('post_message stores text without typing into the receiver pane', async () => {
+    const fake = fakeCodeman(undefined, {
+      [`POST /api/v1/sessions/${USERS}/inbox`]: (call) =>
+        ok({
+          sessionId: USERS,
+          message: { id: 'm2', text: call.body?.text },
+          pending: 1,
+          unseen: 1,
+        }),
+    });
+    const { tools, calls } = runner(config({ selfId: SELF }), fake);
+    const result = await tools.run('post_message', { session_id: USERS, text: 'context for later' });
+    expect(result.structured).toMatchObject({ session_id: USERS, pending: 1, unseen: 1 });
+    const post = calls.find((c) => c.method === 'POST' && c.path === `/api/v1/sessions/${USERS}/inbox`);
+    expect(post?.body).toEqual({ text: 'context for later' });
+  });
+
+  it('ack_inbox removes ids from the calling session only', async () => {
+    const fake = fakeCodeman(undefined, {
+      [`POST /api/v1/sessions/${SELF}/inbox/ack`]: () => ok({ removed: 1, pending: 0, unseen: 0 }),
+    });
+    const { tools, calls } = runner(config({ selfId: SELF }), fake);
+    const result = await tools.run('ack_inbox', { message_ids: ['m1'] });
+    expect(result.structured).toMatchObject({ session_id: SELF, removed: 1, pending: 0, unseen: 0 });
+    const ack = calls.find((c) => c.method === 'POST' && c.path === `/api/v1/sessions/${SELF}/inbox/ack`);
+    expect(ack?.body).toEqual({ ids: ['m1'] });
+  });
+
+  it('ack_inbox refuses an empty id list before any request', async () => {
+    const { tools, calls } = runner(config({ selfId: SELF }));
+    const result = await tools.run('ack_inbox', { message_ids: [] });
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain('non-empty array');
+    expect(calls).toEqual([]);
   });
 
   it('refuses a session id shorter than 8 characters and an ambiguous prefix', async () => {
