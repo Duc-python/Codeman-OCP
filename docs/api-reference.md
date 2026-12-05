@@ -870,10 +870,10 @@ deletes the file and keeps what is in memory. The file is never read by
 Cross-session features) makes an idle transition start a turn for a receiver with unread
 mail: one line, ``You have unread inbox mail. Run `codeman agent inbox`, handle it, and
 ack it.``, written through the same prompt path as `POST …/input`. It is sent only when
-the session is not already parked on `?wait=`, the newest unseen message is not from the
-session itself, at least five minutes have passed since its last wake, and the unseen
-count grew. Failed sends are logged once and recorded, so they are not retried on the
-next idle event. Off, nothing in the inbox ever reaches a pane.
+the session is not already parked on `?wait=`, the newest unseen message from someone
+else is not masked by a newer self-post, at least five minutes have passed since its last
+wake, and the unseen count grew. Failed sends are logged once and recorded, so they are
+not retried on the next idle event. Off, nothing in the inbox ever reaches a pane.
 
 **Auto-report (parent sessions).** The synced setting `agentAutoReport` (default on for
 a session with a parent, off for one without; Settings → Cross-session features) posts a
@@ -881,8 +881,11 @@ finished child turn into the parent's inbox from the same idle transition: `[aut
 <session name> finished a turn`, a blank line, then the last response capped at 4 KiB.
 It requires `Session.hasCompletedTurn` (set only by a real turn end), so the launch "pane
 ready" idle posts nothing even if the response reader returns startup TUI text; the flag
-is in memory, so a restored session reports again only after its next completed turn.
-The same response is never posted twice, keep-alive turns and empty responses are
+is in memory, so a restart or pane respawn reports again only after the next completed turn.
+The idle listener runs the report before the session's own keep-warm and inbox-wake
+triggers, so the finished turn is read before either can start a new turn; an idle event
+that arrives while a report is being evaluated is evaluated once more after it, not
+dropped. The same response is never posted twice, keep-alive turns and empty responses are
 skipped, and a failed post is logged once and not retried for that response. Like
 `POST …/inbox`, the report releases a parent parked on `GET …/inbox?wait` and then runs
 the parent's inbox wake, so an idle parent starts a turn and a busy parent's own idle

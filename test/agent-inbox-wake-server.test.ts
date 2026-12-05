@@ -142,6 +142,14 @@ describe('inbox wake on the idle transition', () => {
     expect(session.writeViaMux).not.toHaveBeenCalled();
   });
 
+  it('still wakes for older teammate mail behind a newer self-post', async () => {
+    const session = fakeSession();
+    agentInbox.post(SESSION, SENDER, 'brief');
+    agentInbox.post(SESSION, SESSION, 'a note to myself');
+    await expect(inboxWakeOf(serverWith(true, session)).maybeWake(SESSION)).resolves.toBe(true);
+    expect(session.writeViaMux).toHaveBeenCalledWith(`${INBOX_WAKE_PROMPT}\r`);
+  });
+
   it('does not type into a pane blocked on a CLI dialog', async () => {
     const blocked = fakeSession(SESSION, true, true);
     agentInbox.post(SESSION, SENDER, 'brief');

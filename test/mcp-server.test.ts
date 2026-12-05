@@ -668,8 +668,37 @@ describe('assign_task fan-out', () => {
         seq: 2,
       }),
     ]);
-    // The default prompt names the caller's 8-character id for the report.
-    expect((posts[1].body as { input: string }).input).toContain('post a report to aaaaaaaa.');
+    // The default prompt names the caller's 8-character id and the exact report command.
+    expect((posts[1].body as { input: string }).input).toContain('codeman agent report --to aaaaaaaa');
+  });
+
+  it('post_only stores the brief without requiring control of the target', async () => {
+    const { tools, calls } = runner(config({ selfId: SELF }), assignmentFake());
+    const result = await tools.run('assign_task', { session_ids: [USERS], brief: BRIEF, post_only: true });
+
+    const assigned = result.structured?.assigned as Array<Record<string, unknown>>;
+    expect(assigned[0]).toMatchObject({ session_id: USERS, posted: true, sent: false, pending: 1, unseen: 1 });
+    expect(calls.filter((c) => c.method === 'POST').map((c) => c.path)).toEqual([`/api/v1/sessions/${USERS}/inbox`]);
+  });
+
+  it('still requires control when the default path starts a turn', async () => {
+    const { tools, calls } = runner(config({ selfId: SELF }), assignmentFake());
+    const result = await tools.run('assign_task', { session_ids: [USERS], brief: BRIEF });
+
+    const assigned = result.structured?.assigned as Array<Record<string, unknown>>;
+    expect(assigned[0]).toMatchObject({ session_id: USERS, posted: false, sent: false });
+    expect(String(assigned[0].error)).toContain('--allow-any-session');
+    expect(calls.filter((c) => c.method === 'POST')).toEqual([]);
+  });
+
+  it('does not ask a worker to report to a caller that has no session', async () => {
+    const { tools, calls } = runner(config({ allowAnySession: true }), assignmentFake());
+    const result = await tools.run('assign_task', { session_ids: [USERS], brief: BRIEF });
+
+    expect(result.isError).toBe(false);
+    const input = calls.find((call) => call.path.endsWith('/input'))?.body as { input?: string } | undefined;
+    expect(input?.input).not.toContain('codeman agent report');
+    expect(input?.input).toContain('final message');
   });
 
   it('post_only stores the brief and starts no turn', async () => {

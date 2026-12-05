@@ -5356,6 +5356,9 @@ export class Session extends EventEmitter {
 
   private _resetBuffers(): void {
     this._status = 'busy';
+    // A new pane has not finished a turn yet. Keeping the previous pane's flag true
+    // would let a respawn's launch idle auto-report startup TUI chrome as a result.
+    this._hasCompletedTurn = false;
     // Drop any read of the previous pane still in flight: it must not land on the
     // fresh pane's state (the epoch guard in every async reader checks this).
     this._paneProbeEpoch++;

@@ -12,7 +12,8 @@
  * - setting OFF (the default) is a no-op: no store query, no prompt, no route call;
  * - a session parked on `GET …/inbox?wait` already waits for mail, so it must not
  *   be woken (that would talk over the wait);
- * - a session is never woken for its own post;
+ * - a session is never woken for its own post, but a newer self-post does not mask
+ *   older unread mail from someone else;
  * - at most one wake per session per `INBOX_WAKE_MIN_INTERVAL_MS`, and only when
  *   the unseen count GREW since the last wake. A failed send is recorded like a
  *   wake and logged once, so it is not retried on the next idle event.
@@ -56,8 +57,10 @@ export interface InboxWakeFacts {
    */
   blocked?: boolean;
   /**
-   * Sender of the newest unseen message (null for the user or no message). When it
-   * is the candidate itself, the session posted its own mail and is not woken.
+   * Sender of the newest unseen message that is not the candidate itself (the
+   * candidate's own id when every unseen message is its own post; null for the user
+   * or no message). When it is the candidate itself, the session posted its own mail
+   * and is not woken. A newer self-post never masks older mail from someone else.
    */
   wakerSessionId?: string | null;
   /** Result of the previous attempt for this session, if any. */

@@ -852,6 +852,37 @@ describe('agent inbox verbs', () => {
     expect(deps.calls).toEqual([]);
   });
 
+  it('post --wake refuses a target that is this session, after resolving a prefix', async () => {
+    const prefix = fakeDeps([ok([{ id: SELF }])]);
+    expect(await agentPost(prefix, { id: SELF.slice(0, 8), text: 'x', wake: true })).toBe(EXIT.refused);
+    expect(prefix.calls.map((call) => `${call.method} ${call.path}`)).toEqual(['GET /api/v1/sessions']);
+    expect(prefix.err.join('')).toMatch(/is me — a wake would type into my own pane/);
+
+    const full = fakeDeps([]);
+    expect(await agentPost(full, { id: SELF, text: 'x', wake: true })).toBe(EXIT.refused);
+    expect(full.calls).toEqual([]);
+  });
+
+  it('post without --wake can still leave a note in this session’s own inbox', async () => {
+    const deps = fakeDeps([ok({ pending: 1, unseen: 1 })]);
+    expect(await agentPost(deps, { id: SELF, text: 'remember this', wake: false })).toBe(EXIT.ok);
+    expect(deps.calls).toHaveLength(1);
+    expect(deps.calls[0].path).toBe(`/api/v1/sessions/${SELF}/inbox`);
+  });
+
+  it('report refuses a self target, with or without a wake, and after resolving a prefix', async () => {
+    for (const wake of [true, false]) {
+      const deps = fakeDeps([]);
+      expect(await agentReport(deps, { text: 'done', to: SELF, wake })).toBe(EXIT.refused);
+      expect(deps.calls).toEqual([]);
+    }
+
+    const prefix = fakeDeps([ok([{ id: SELF }])]);
+    expect(await agentReport(prefix, { text: 'done', to: SELF.slice(0, 8) })).toBe(EXIT.refused);
+    expect(prefix.calls.map((call) => call.path)).toEqual(['/api/v1/sessions']);
+    expect(prefix.err.join('')).toMatch(/is me — report to the lead/);
+  });
+
   it('inbox reads this session’s own inbox by default and prints full ids plus the ack hint', async () => {
     const deps = fakeDeps([ok({ receiver: true, messages: [MSG], pending: 1, unseen: 0 })]);
     expect(await agentInboxRead(deps, {})).toBe(EXIT.ok);
@@ -1143,6 +1174,7 @@ describe('agentAssign', () => {
     const input = (deps.calls[1].body as { input: string }).input;
     expect(input.startsWith('Read your inbox (codeman agent inbox) and execute the assignment now')).toBe(true);
     expect(input).toContain(SELF.slice(0, 8));
+    expect(input).toContain(`codeman agent report --to ${SELF.slice(0, 8)}`);
     expect(input.endsWith('\r')).toBe(true);
     // One fresh clientId per call, with monotonic seq: two sends in one call never collide.
     const clientIds = deps.calls

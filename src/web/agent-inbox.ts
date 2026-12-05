@@ -145,16 +145,22 @@ export class AgentInbox {
   }
 
   /**
-   * `from` of the newest message no receiver read has handed out yet, or null when
-   * nothing is unseen or the sender was the user. The wake decision uses it to skip
-   * a session whose own post is what put mail in its inbox.
+   * Sender of the newest unseen message that is NOT from the receiver itself; null
+   * when nothing is unseen or that sender is the user. When every unseen message is
+   * the receiver's own, returns the receiver id so the wake policy still suppresses a
+   * self-wake. Looking past a newer self-post matters: otherwise a note to yourself
+   * would mask older mail from a teammate and the receiver would never be woken for it.
    */
   latestUnreadFrom(sessionId: string): string | null {
     const queue = this.live(sessionId);
+    let sawSelf = false;
     for (let i = queue.length - 1; i >= 0; i--) {
-      if (queue[i].seenAt === null) return queue[i].from;
+      const message = queue[i];
+      if (message.seenAt !== null) continue;
+      if (message.from !== sessionId) return message.from;
+      sawSelf = true;
     }
-    return null;
+    return sawSelf ? sessionId : null;
   }
 
   pendingCount(sessionId: string): number {

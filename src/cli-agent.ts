@@ -1187,7 +1187,7 @@ export async function agentAssign(deps: AgentDeps, options: AssignOptions): Prom
   }
   const prompt =
     options.prompt ??
-    `Read your inbox (codeman agent inbox) and execute the assignment now; when done, post a report to ${deps.ctx.selfId.slice(0, 8)}.`;
+    `Read your inbox (codeman agent inbox) and execute the assignment now; when done, run: codeman agent report --to ${deps.ctx.selfId.slice(0, 8)} "<what you did>".`;
   const refusal = inputRefusal(prompt);
   if (refusal) return fail(deps, `refusing: the assignment prompt ${refusal.replace(/^refusing: /, '')}`, EXIT.refused);
 
@@ -1350,6 +1350,12 @@ export async function agentPost(deps: AgentDeps, options: PostOptions): Promise<
   if (options.text.length === 0) return fail(deps, 'refusing: empty message', EXIT.refused);
   const target = await resolveSessionId(deps, options.id);
   if ('error' in target) return fail(deps, target.error, target.code);
+  // Storing a note to yourself is harmless, but a wake types a prompt into the very
+  // pane running this command. `send`, `assign`, `interrupt` and `rm` already refuse
+  // self; the wake path must too.
+  if (options.wake && isSelfSession(deps.ctx.selfId, target.id)) {
+    return fail(deps, `refusing: ${target.id.slice(0, 8)} is me — a wake would type into my own pane`, EXIT.refused);
+  }
   const posted = await postToInbox(deps, target.id, options.text, Boolean(options.wake));
   if (!posted.ok) return fail(deps, posted.message);
   const data = posted.data;
@@ -1402,6 +1408,11 @@ export async function agentReport(deps: AgentDeps, options: ReportOptions): Prom
   }
   const target = await resolveSessionId(deps, raw);
   if ('error' in target) return fail(deps, target.error, target.code);
+  // A report is the worker's finish line to the lead. Targeting this session is a
+  // self-wake loop, not a report, and `CODEMAN_PARENT_SESSION_ID` is spoofable.
+  if (isSelfSession(deps.ctx.selfId, target.id)) {
+    return fail(deps, `refusing: ${target.id.slice(0, 8)} is me — report to the lead, not yourself`, EXIT.refused);
+  }
   const wake = options.wake !== false;
   const posted = await postToInbox(deps, target.id, options.text, wake);
   if (!posted.ok) return fail(deps, posted.message);
