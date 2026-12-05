@@ -35,6 +35,9 @@
 
 **Codeman** is a self-hosted mission control for AI coding agents. It spawns Claude Code, OpenCode, Codex, Antigravity, Gemini, Pi, Grok, DeepSeek Harness, OMP, GitHub Copilot CLI, or jcode inside persistent tmux sessions, streams the real terminal to any browser, and keeps agents productive after you walk away: it re-prompts on idle, resumes when a usage limit resets, runs scheduled jobs, and shows every background agent working in real time.
 
+> **Fixed: OpenCode free-tier sessions now start from an id OpenCode created.**
+> A session id passed with `--session` is created client-side, and OpenCode's free tier rejects it with `provider.free-limit` before the first reply — on every proxy, so rotating proxies could never recover it. Codeman now asks OpenCode's own server for the id before the TUI starts, stores it in `openCodeConfig.continueSession`, and resumes that same id after a quota rotation. The old `ses_<codeman-id>` is only a fallback when the pre-create call fails. Setup: [OpenCode free tier through OCP](#opencode-free-tier-through-ocp-recommended).
+
 Get started in one line (macOS & Linux, Windows via WSL):
 
 ```bash
@@ -85,6 +88,32 @@ You'll need at least one AI coding CLI installed — [Claude Code](https://docs.
 codeman web
 # Open http://localhost:3000 and start your first session
 ```
+
+### OpenCode free tier through OCP (recommended)
+
+Use this when OpenCode's free tier is the model and you have a proxy pool. Requires OCP **1.1.0+** and an OpenCode build with the v2 `api` subcommand (2.4.5 measured).
+
+1. Install OCP and load the pool (WSL, Linux or macOS):
+
+   ```bash
+   npm i -g oc-quota@latest
+   ocp init --proxy-file ~/proxies.txt
+   ocp probe 10
+   ocp doctor
+   ```
+
+2. Open **App Settings → OpenCode via OCP** in Codeman and set:
+   - **Enable OCP** on
+   - **Binary** `ocp` (or its absolute path)
+   - **Config dir** empty for `~/.config/ocp`, or the folder used by `OCP_CONFIG_DIR`
+   - **Auto-rotate** on and **Resume prompt** `continue`
+   - **OpenCode only** on if this machine should run only OpenCode
+
+3. Create an **OpenCode** session. Codeman runs `opencode --standalone api POST /api/session` first, then starts `ocp tui --proxy <key> --session <server-id>`. You never pass a `ses_<codeman-id>` yourself.
+
+4. When the pane hits a real quota or transport wall, Codeman reports the proxy (`limited`/`dead`), picks the next key, respawns the same session id and sends `continue`. The tab shows an `OCP` badge. Manual move: `POST /api/sessions/:id/rotate-proxy`; pool view: `GET /api/ocp/status`.
+
+Full details: [`docs/ocp-opencode-proxy.md`](docs/ocp-opencode-proxy.md).
 
 **Sharing with a small team?** Start it in multi-user mode instead: each person gets their own login and workspace.
 
@@ -498,7 +527,7 @@ PTY Output → 16ms Server Batch → DEC 2026 Wrap → SSE → Client rAF → xt
 - **Create a case in a custom folder** — tick **Create in a custom folder** in **Add Case → Create New**, pick a parent folder (Browse included) and a name, and Codeman scaffolds the new case there instead of `~/codeman-cases`. The target must be a new or empty folder; system directories, your home folder itself, credential trees such as `~/.ssh`, and Codeman's own data folder are refused. Admin only in multi-user mode.
 - **Open a tmux session you started by hand**: a tmux session started outside Codeman shows up on the home screen, on this machine automatically and in your Docker cases' containers or on your saved SSH hosts when you scan for them. One click opens it as a tab. Closing the tab only detaches, and Codeman will not respawn or relaunch an agent it did not start. See [Opened outside Codeman](docs/wiki/The-Dashboard.md#opened-outside-codeman).
 - **Multi-CLI** — run **Claude Code**, **OpenCode**, **Codex**, **Antigravity**, **Gemini**, **Pi**, **Grok**, **DeepSeek Harness**, **OMP**, **GitHub Copilot CLI**, or **jcode** per session; env-var prefixes auto-gate (`CLAUDE_CODE_*` vs `OPENCODE_*` vs `CODEX_*` vs `ANTIGRAVITY_*` vs `GEMINI_*`/`GOOGLE_*` vs `PI_*` vs `GROK_*`/`XAI_*` vs `DSH_*`/`DEEPSEEK_*` vs `OMP_*` vs `COPILOT_*`). See [`docs/opencode-integration.md`](docs/opencode-integration.md), [`docs/pi-integration.md`](docs/pi-integration.md), [`docs/grok-integration.md`](docs/grok-integration.md), [`docs/deepseek-integration.md`](docs/deepseek-integration.md), [`docs/omp-integration.md`](docs/omp-integration.md), [`docs/copilot-integration.md`](docs/copilot-integration.md) and [`docs/jcode-integration.md`](docs/jcode-integration.md) (jcode takes no env prefix: its tools run in one shared daemon)
-- **OpenCode through OCP** _(opt-in, OCP 1.1+)_ — launch local OpenCode sessions as `ocp tui`, one proxy key per session, and rotate automatically when OpenCode's free-usage wall or a dead proxy ends a turn. Codeman reports the proxy, picks the next one, respawns the same `ses_<id>` conversation and sends a resume prompt; the pool's URLs and credentials never leave OCP. A missing `ocp` binary or an empty pool refuses the launch with a 503 and a fix-it hint instead of running OpenCode direct. Settings → OpenCode via OCP; `GET /api/ocp/status`, `POST /api/sessions/:id/rotate-proxy`. See [`docs/ocp-opencode-proxy.md`](docs/ocp-opencode-proxy.md)
+- **OpenCode through OCP** _(opt-in, OCP 1.1+)_ — launch local OpenCode sessions as `ocp tui`, one proxy key per session, and rotate automatically when OpenCode's free-usage wall or a dead proxy ends a turn. Codeman creates the session on OpenCode's own server first, reports the proxy, picks the next one, respawns the same server-created session id and sends a resume prompt; the pool's URLs and credentials never leave OCP. A missing `ocp` binary or an empty pool refuses the launch with a 503 and a fix-it hint instead of running OpenCode direct. Settings → OpenCode via OCP; `GET /api/ocp/status`, `POST /api/sessions/:id/rotate-proxy`. See [`docs/ocp-opencode-proxy.md`](docs/ocp-opencode-proxy.md)
 - **Custom model endpoints** _(new in 1.29.0, HTTP API for now)_ — point a session's CLI at any OpenAI-compatible endpoint instead of its native backend: a local llama.cpp, llama-swap, Ollama or vLLM box, or a cloud gateway such as Azure AI Foundry or OpenRouter. Save an endpoint once (`POST /api/model-endpoints`; its models are discovered from `/v1/models`), apply it to a session (`POST /api/sessions/:id/custom-model`), and the CLI restarts in place on that endpoint. Verified live for Claude, OpenCode, Pi, Grok and OMP; Codex, Gemini and DeepSeek have documented gaps, Antigravity has no mechanism. A toolbar picker is the follow-up. See [`docs/custom-model-endpoints.md`](docs/custom-model-endpoints.md)
 - **A model on this Mac** _(experimental, new in 1.50.0)_: on a Mac with Apple silicon, **Run a local model** on the welcome screen shows which coding model fits, installs it with its runtime and a coding agent, and starts a session on it: no account, no API key, and the prompts and files of that session go to a model on this Mac, not to a cloud provider. Then mix cloud and local: through the [codeman skill](#the-agent-skill-start-here) a Claude Code session hands work to that model (`spawn_worker <name> local`, `sendmark`) and reads the answer back, so Claude plans and reviews in the cloud while the Mac does the bulk: summaries, first drafts, files that should stay here. See [`docs/local-models.md`](docs/local-models.md)
 - **Web tabs** — open Grafana, Uptime Kuma, a Vite dev server or any dashboard URL as a tab beside your sessions (Run dropdown → **Web / URL** → **Add URL**). Dashboards are proxied through Codeman's own origin, so an `http://` target works from a phone over HTTPS and through the tunnel, single-page apps route on their own paths, and a frame that reloads recovers itself. A `localhost` link an agent prints opens as a web tab automatically. See [`docs/web-tabs.md`](docs/web-tabs.md)
