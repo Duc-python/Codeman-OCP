@@ -18,6 +18,7 @@ import {
   scanTranscriptWithRust,
 } from '../src/utils/rust-core.js';
 import { searchFilesWithRust } from '../src/utils/rust-file-walk.js';
+import { currentPlatformHeader, writeHeaderFixture } from './_binary-header-fixtures.js';
 
 const previousEnabled = process.env.CODEMAN_RUST_CORE;
 const previousBinary = process.env.CODEMAN_RUST_CORE_BIN;
@@ -72,8 +73,8 @@ describe.skipIf(process.platform === 'win32')('rust core activation states', () 
     expect(rustCoreEnabled()).toBe(true);
   });
 
-  it('unset enables auto-activation when the resolved binary is executable', () => {
-    process.env.CODEMAN_RUST_CORE_BIN = sidecar('auto.mjs', 'process.exit(0);');
+  it('unset enables auto-activation when the resolved binary is executable and compatible', () => {
+    process.env.CODEMAN_RUST_CORE_BIN = writeHeaderFixture(tempDir, 'auto', currentPlatformHeader());
     resetRustCoreResolution();
     expect(rustCoreEnabled()).toBe(true);
   });
@@ -103,12 +104,13 @@ describe.skipIf(process.platform === 'win32')('rust core activation states', () 
 
   it('an empty value behaves like unset', () => {
     process.env.CODEMAN_RUST_CORE = '';
-    process.env.CODEMAN_RUST_CORE_BIN = sidecar('empty.mjs', 'process.exit(0);');
+    process.env.CODEMAN_RUST_CORE_BIN = writeHeaderFixture(tempDir, 'empty', currentPlatformHeader());
     resetRustCoreResolution();
     expect(rustCoreEnabled()).toBe(true);
   });
 
-  it('auto-activates the transcript job without an explicit flag', async () => {
+  it('explicit opt-in runs the transcript job with a headerless stand-in', async () => {
+    process.env.CODEMAN_RUST_CORE = '1';
     process.env.CODEMAN_RUST_CORE_BIN = sidecar(
       'transcript-auto.mjs',
       `process.stdin.resume();
@@ -120,7 +122,8 @@ describe.skipIf(process.platform === 'win32')('rust core activation states', () 
     expect(await scanTranscriptWithRust('/tmp/does-not-matter')).toEqual([{ type: 'auto' }]);
   });
 
-  it('auto-activates the file-search job without an explicit flag', async () => {
+  it('explicit opt-in runs the file-search job with a headerless stand-in', async () => {
+    process.env.CODEMAN_RUST_CORE = '1';
     process.env.CODEMAN_RUST_CORE_BIN = sidecar(
       'walk-auto.mjs',
       `process.stdin.resume();

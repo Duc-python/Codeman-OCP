@@ -177,6 +177,7 @@
   "homepage": "https://github.com/Duc-python/Codeman-OCP#readme",
   "files": [
     "dist",
+    "scripts/fetch-rust-core.mjs",
     "scripts/postinstall.js",
     "scripts/fix-node-pty.mjs",
     "skills",
