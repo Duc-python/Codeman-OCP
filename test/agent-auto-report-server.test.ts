@@ -3,8 +3,9 @@
  * and the real `AutoReportService` ports reading a fake Session's parent/name/state and
  * writing the parent's inbox. The pure policy lives in `agent-auto-report.test.ts`.
  */
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { readFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WebServer } from '../src/web/server.js';
 import { createSessionListeners } from '../src/web/session-listener-wiring.js';
@@ -60,9 +61,10 @@ function parent(over: Partial<FakeSession> = {}): FakeSession {
 function serverWith(
   sessions: FakeSession[],
   settings: Record<string, unknown> = {},
-  response = 'Implemented the parser and ran the tests.'
+  response = 'Implemented the parser and ran the tests.',
+  options: { testMode?: boolean; reset?: boolean } = {}
 ) {
-  const server = new WebServer(0, false, true);
+  const server = new WebServer(0, false, options.testMode ?? true);
   const readSettings = vi.fn(async () => settings);
   const lastResponseFor = vi.fn(async () => ({ text: response }));
   const internals = server as unknown as {
@@ -73,7 +75,7 @@ function serverWith(
   };
   internals.readSettings = readSettings;
   internals.sessions = new Map(sessions.map((session) => [session.id, session]));
-  internals.autoReport.resetForTests();
+  if (options.reset !== false) internals.autoReport.resetForTests();
   internals.inboxWake.resetForTests();
   (server as unknown as { lastResponseFor: typeof lastResponseFor }).lastResponseFor = lastResponseFor;
   return { server, readSettings, lastResponseFor };
@@ -249,6 +251,26 @@ describe('auto-report on the idle transition', () => {
     await expect(report.maybeReport(CHILD)).resolves.toBe(true);
     await expect(report.maybeReport(CHILD)).resolves.toBe(false);
     expect(inboxTexts(PARENT)).toHaveLength(1);
+  });
+
+  it('loads the persisted hash after a server restart, so the same response is not posted twice', async () => {
+    const previous = process.env.CODEMAN_DATA_DIR;
+    const dir = mkdtempSync(join(tmpdir(), 'codeman-autoreport-server-'));
+    process.env.CODEMAN_DATA_DIR = dir;
+    try {
+      const first = serverWith([child(), parent()], {}, undefined, { testMode: false, reset: false });
+      await expect(autoReportOf(first.server).maybeReport(CHILD)).resolves.toBe(true);
+      expect(existsSync(join(dir, 'agent-auto-report.json'))).toBe(true);
+
+      agentInbox.resetForTests();
+      const second = serverWith([child(), parent()], {}, undefined, { testMode: false, reset: false });
+      await expect(autoReportOf(second.server).maybeReport(CHILD)).resolves.toBe(false);
+      expect(agentInbox.pendingCount(PARENT)).toBe(0);
+    } finally {
+      if (previous === undefined) delete process.env.CODEMAN_DATA_DIR;
+      else process.env.CODEMAN_DATA_DIR = previous;
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('reports a changed response as a new turn', async () => {

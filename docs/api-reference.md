@@ -886,7 +886,10 @@ The idle listener runs the report before the session's own keep-warm and inbox-w
 triggers, so the finished turn is read before either can start a new turn; an idle event
 that arrives while a report is being evaluated is evaluated once more after it, not
 dropped. The same response is never posted twice, keep-alive turns and empty responses are
-skipped, and a failed post is logged once and not retried for that response. Like
+skipped, and a failed post is logged once and not retried for that response. The
+per-session hash is written best-effort to `agent-auto-report.json` in the data dir
+(atomic tmp + rename, capped at 1000, pruned to the sessions that came back), so a
+restart does not repost the same answer. Like
 `POST …/inbox`, the report releases a parent parked on `GET …/inbox?wait` and then runs
 the parent's inbox wake, so an idle parent starts a turn and a busy parent's own idle
 transition covers it. A session without a parent never posts. Known limitation: an

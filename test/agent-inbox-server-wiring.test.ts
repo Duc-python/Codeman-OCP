@@ -11,7 +11,7 @@
  * Uses a bare `WebServer.prototype` object with just the fields these paths touch,
  * like tab-layout-restore-gate.test.ts.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { WebServer } from '../src/web/server.js';
 import { agentInbox } from '../src/web/agent-inbox.js';
 import { rebootRestoreRegistry } from '../src/web/reboot-restore-registry.js';
@@ -82,6 +82,19 @@ describe('agent inbox server wiring', () => {
     await server._doCleanupSession('deleted', true, 'test');
     expect(agentInbox.pendingCount('detached')).toBe(1);
     expect(agentInbox.pendingCount('deleted')).toBe(0);
+  });
+
+  it('a delete forgets the auto-report hash; a detach keeps it for the re-attached pane', async () => {
+    const forget = vi.fn();
+    const server = bareServer();
+    (server as unknown as { autoReport: { forget: typeof forget } }).autoReport = { forget };
+
+    await server._doCleanupSession('detached', false, 'test');
+    expect(forget).not.toHaveBeenCalled();
+
+    await server._doCleanupSession('deleted', true, 'test');
+    expect(forget).toHaveBeenCalledTimes(1);
+    expect(forget).toHaveBeenCalledWith('deleted');
   });
 
   it('a failed restore prunes nothing', async () => {

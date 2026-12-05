@@ -133,6 +133,7 @@ import { agentInbox } from './agent-inbox.js';
 import { agentInboxPersistence } from './agent-inbox-persistence.js';
 import { InboxWakeService } from './agent-inbox-wake.js';
 import { AutoReportService } from './agent-auto-report.js';
+import { AutoReportPersistence } from './agent-auto-report-persistence.js';
 import { AI_CHECK_MODEL } from '../config/ai-defaults.js';
 import { approvalInbox } from './approval-inbox.js';
 import { SCREEN_BLOCKED_SOURCE } from './screen-blocked.js';
@@ -570,57 +571,63 @@ export class WebServer extends EventEmitter {
   }
   /**
    * Auto-report a finished child turn to the parent (`agentAutoReport`; absent = ON
-   * for a session with a parent, OFF without one). Every port reads `this.*` lazily,
-   * so a bare WebServer built by a test can still construct this field. A session
-   * without a parent returns before any setting, transcript or inbox read.
+   * for a session with a parent, OFF without one). Every port reads `this.*` lazily;
+   * the service is built in the constructor so test mode can keep it in-memory. A
+   * session without a parent returns before any setting, transcript or inbox read.
    */
-  private readonly autoReport = new AutoReportService({
-    setting: async () => {
-      const value = (await this.readSettings()).agentAutoReport;
-      return typeof value === 'boolean' ? value : undefined;
-    },
-    session: (id) => {
-      const session = this.sessions.get(id);
-      if (!session) return undefined;
-      return {
-        parentSessionId: session.parentSessionId,
-        name: session.name,
-        hasCompletedTurn: session.hasCompletedTurn,
-        keepAliveTurn: session.keepAliveTurnActive,
-      };
-    },
-    idle: (id) => {
-      const session = this.sessions.get(id);
-      return !!session && session.isIdle() && !session.isWorking;
-    },
-    // The same per-CLI transcript reader the response viewer and `codeman agent read`
-    // use; this feature never walks a transcript itself. Empty when routes were never
-    // registered (a bare test server) or the CLI keeps no readable transcript.
-    lastResponse: async (id) => {
-      const session = this.sessions.get(id);
-      if (!session || !this.lastResponseFor) return '';
-      try {
-        return (await this.lastResponseFor(session)).text;
-      } catch {
-        return '';
-      }
-    },
-    post: (parentId, fromId, text) => {
-      // The inbox route refuses a receiver that is no longer live (findSessionOrFail),
-      // and posting here would otherwise leave mail no reader can reach.
-      if (!this.sessions.has(parentId)) return { ok: false, reason: 'no-parent-session' };
-      const result = agentInbox.post(parentId, fromId, text);
-      // The same post-trigger the inbox route fires: a parent parked on
-      // `GET …/inbox?wait` must be released by this report, not left until timeout.
-      if (result.ok) sessionWaits.notifyInbox(parentId);
-      return result;
-    },
-    wakeInbox: (parentId) => {
-      const parent = this.sessions.get(parentId);
-      if (parent) this.wakeInboxForSession(parent);
-    },
-    log: (message) => console.warn(message),
-  });
+  private readonly autoReport: AutoReportService;
+
+  /** Build the service in the constructor, after `testMode` is known. */
+  private createAutoReport(testMode: boolean): AutoReportService {
+    return new AutoReportService({
+      setting: async () => {
+        const value = (await this.readSettings()).agentAutoReport;
+        return typeof value === 'boolean' ? value : undefined;
+      },
+      session: (id) => {
+        const session = this.sessions.get(id);
+        if (!session) return undefined;
+        return {
+          parentSessionId: session.parentSessionId,
+          name: session.name,
+          hasCompletedTurn: session.hasCompletedTurn,
+          keepAliveTurn: session.keepAliveTurnActive,
+        };
+      },
+      idle: (id) => {
+        const session = this.sessions.get(id);
+        return !!session && session.isIdle() && !session.isWorking;
+      },
+      // The same per-CLI transcript reader the response viewer and `codeman agent read`
+      // use; this feature never walks a transcript itself. Empty when routes were never
+      // registered (a bare test server) or the CLI keeps no readable transcript.
+      lastResponse: async (id) => {
+        const session = this.sessions.get(id);
+        if (!session || !this.lastResponseFor) return '';
+        try {
+          return (await this.lastResponseFor(session)).text;
+        } catch {
+          return '';
+        }
+      },
+      post: (parentId, fromId, text) => {
+        // The inbox route refuses a receiver that is no longer live (findSessionOrFail),
+        // and posting here would otherwise leave mail no reader can reach.
+        if (!this.sessions.has(parentId)) return { ok: false, reason: 'no-parent-session' };
+        const result = agentInbox.post(parentId, fromId, text);
+        // The same post-trigger the inbox route fires: a parent parked on
+        // `GET …/inbox?wait` must be released by this report, not left until timeout.
+        if (result.ok) sessionWaits.notifyInbox(parentId);
+        return result;
+      },
+      wakeInbox: (parentId) => {
+        const parent = this.sessions.get(parentId);
+        if (parent) this.wakeInboxForSession(parent);
+      },
+      log: (message) => console.warn(message),
+      persistence: testMode ? undefined : new AutoReportPersistence(),
+    });
+  }
   /** Public entry for the idle listener; the promise lets it read the finished turn before any next-turn trigger. */
   autoReportForSession(session: Session): Promise<void> {
     return this.autoReport.maybeReport(session.id).then(
@@ -756,6 +763,7 @@ export class WebServer extends EventEmitter {
     // Normalize so callers may pass raw operator input; '' == mounted at root.
     this.basePath = normalizeBasePath(basePath || process.env.CODEMAN_BASE_URL);
     this.testMode = testMode;
+    this.autoReport = this.createAutoReport(testMode);
     this.allowUnauthenticatedNetwork =
       allowUnauthenticatedNetwork || isExplicitlyEnabled(process.env.CODEMAN_ALLOW_UNAUTHENTICATED_NETWORK);
     this.allowUnauthenticatedTunnel = allowUnauthenticatedTunnel;
@@ -2071,6 +2079,9 @@ export class WebServer extends EventEmitter {
     // cancelAll, so a reader released by it reads an empty inbox.
     if (killMux) {
       agentInbox.drop(sessionId);
+      // A real delete only: a detach/shutdown leaves the hash so a re-attached pane
+      // (and the next boot) still recognises its last reported response.
+      this.autoReport?.forget(sessionId);
       // A real delete only: a detach (killMux=false) leaves the session running and re-attachable.
       void this.discordBridge.sessionDeleted(sessionId).catch(() => undefined);
     }
@@ -2085,7 +2096,6 @@ export class WebServer extends EventEmitter {
     // Optional for the bare `Object.create(WebServer.prototype)` objects tests build
     // for this path; a constructed server always has the services.
     this.inboxWake?.forget(sessionId);
-    this.autoReport?.forget(sessionId);
 
     this.broadcast(SseEvent.SessionDeleted, { id: sessionId });
   }
@@ -4730,6 +4740,11 @@ export class WebServer extends EventEmitter {
     ]);
     const pruned = agentInbox.pruneExcept(keep);
     if (pruned > 0) console.log(`[AgentInbox] dropped ${pruned} inbox(es) of sessions that did not come back`);
+    // Same keep set: a session that can still be rebuilt keeps its reported hash too.
+    const prunedReports = this.autoReport?.prune(keep) ?? 0;
+    if (prunedReports > 0) {
+      console.log(`[AutoReport] dropped ${prunedReports} reported hash(es) of sessions that did not come back`);
+    }
   }
 
   /**
