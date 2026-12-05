@@ -91,6 +91,18 @@ describe('AgentInbox', () => {
       post('b');
       expect(inbox.unseenCount(RX)).toBe(1);
     });
+
+    it('latestUnreadFrom names the newest unseen sender, null for the user/none', () => {
+      expect(inbox.latestUnreadFrom(RX)).toBeNull();
+      post('from lead', 'lead');
+      expect(inbox.latestUnreadFrom(RX)).toBe('lead');
+      post('from another worker', 'worker-b');
+      expect(inbox.latestUnreadFrom(RX)).toBe('worker-b');
+      inbox.read(RX, { receiver: true });
+      expect(inbox.latestUnreadFrom(RX)).toBeNull();
+      post('from the user', null);
+      expect(inbox.latestUnreadFrom(RX)).toBeNull();
+    });
   });
 
   describe('caps refuse, never drop the oldest', () => {

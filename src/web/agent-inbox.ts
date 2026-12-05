@@ -144,6 +144,19 @@ export class AgentInbox {
     return countUnseen(this.live(sessionId));
   }
 
+  /**
+   * `from` of the newest message no receiver read has handed out yet, or null when
+   * nothing is unseen or the sender was the user. The wake decision uses it to skip
+   * a session whose own post is what put mail in its inbox.
+   */
+  latestUnreadFrom(sessionId: string): string | null {
+    const queue = this.live(sessionId);
+    for (let i = queue.length - 1; i >= 0; i--) {
+      if (queue[i].seenAt === null) return queue[i].from;
+    }
+    return null;
+  }
+
   pendingCount(sessionId: string): number {
     return this.live(sessionId).length;
   }
