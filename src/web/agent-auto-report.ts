@@ -24,8 +24,9 @@
  * - an explicit `agentAutoReport: false` disables it, even for a child;
  * - a keep-alive/keep-warm turn is not a result and is never reported;
  * - an empty response is never reported;
- * - the same response is never reported twice (SHA-256), across idle transitions and
- *   across a failed post: a failed post is logged once and not retried for that text.
+ * - the same response is never reported twice (SHA-256), across idle transitions,
+ *   across a failed post and (when a persistence store is wired) across restarts;
+ *   a failed post is logged once and not retried for that text.
  * - the idle listener runs this before the keep-warm and inbox-wake triggers, so the
  *   finished turn's response is read before either can start the next turn; an idle
  *   event that arrives during an evaluation is evaluated once more after it, not
@@ -46,6 +47,9 @@ export const AUTO_REPORT_MAX_RESPONSE_BYTES = 4 * 1024;
 
 /** The first line of every auto-report, before the session name. */
 export const AUTO_REPORT_PREFIX = '[auto-report] ';
+
+/** Most session hashes kept in memory/on disk; the least recently reported are dropped. */
+export const MAX_AUTO_REPORT_HASHES = 1000;
 
 /** Facts the pure decision needs, with no store, clock or PTY attached. */
 export interface AutoReportFacts {
@@ -134,6 +138,14 @@ export interface AutoReportPostResult {
   reason?: string;
 }
 
+/** Durable copy of the per-session reported-response hashes; best-effort by contract. */
+export interface AutoReportHashPersistence {
+  /** Load the map; a missing or corrupt file is an empty map. */
+  load(): ReadonlyMap<string, string>;
+  /** Atomically save the map; a failed write is the store's to log, never the idle path's throw. */
+  save(hashes: ReadonlyMap<string, string>): void;
+}
+
 /** Facts the service reads at call time; every one is side-effect free. */
 export interface AutoReportPorts {
   /** The raw synced `agentAutoReport` setting, read fresh per idle transition. */
@@ -148,6 +160,8 @@ export interface AutoReportPorts {
   post(parentSessionId: string, fromSessionId: string, text: string): AutoReportPostResult;
   /** Evaluate the existing inbox wake for the parent after a successful post. */
   wakeInbox(parentSessionId: string): void;
+  /** Optional durable hash map; absent keeps the service in-memory only (unit tests). */
+  persistence?: AutoReportHashPersistence;
   log?(message: string): void;
 }
 
@@ -166,7 +180,19 @@ export class AutoReportService {
    */
   private readonly rerun = new Set<string>();
 
-  constructor(private readonly ports: AutoReportPorts) {}
+  constructor(private readonly ports: AutoReportPorts) {
+    // Best-effort: a corrupt or unreadable file is an empty map, never a failed boot.
+    // The in-memory map stays the fast path; nothing reads the file per idle transition.
+    try {
+      const loaded = this.ports.persistence?.load();
+      if (loaded) {
+        for (const [sessionId, hash] of loaded) this.lastReported.set(sessionId, hash);
+        this.capReported();
+      }
+    } catch (err) {
+      this.ports.log?.(`[AutoReport] failed to load reported-response hashes: ${getErrorMessage(err)}`);
+    }
+  }
 
   /**
    * Evaluate one idle transition. Resolves true only when a report was stored.
@@ -238,8 +264,9 @@ export class AutoReportService {
     }
 
     // Record before the write: a refused/failed post still counts as the one attempt
-    // for this response, so the next idle event does not retry it.
-    this.lastReported.set(sessionId, hashAutoReportResponse(response));
+    // for this response, so the next idle event (and, with a store, a restart) does not
+    // retry it.
+    this.recordReported(sessionId, hashAutoReportResponse(response));
 
     let result: AutoReportPostResult;
     try {
@@ -263,10 +290,63 @@ export class AutoReportService {
     return true;
   }
 
-  /** A deleted/cleaned-up session leaves no reported-response state behind. */
+  /**
+   * A deleted/cleaned-up session leaves no reported-response state behind. Persist
+   * only when an entry existed: forgetting an unrelated session must not create the
+   * data-dir file for an install that never auto-reported.
+   */
   forget(sessionId: string): void {
-    this.lastReported.delete(sessionId);
+    const removed = this.lastReported.delete(sessionId);
     this.rerun.delete(sessionId);
+    if (removed) this.persistReported();
+  }
+
+  /**
+   * Drop hashes for sessions that did not come back (the boot keep set: live sessions,
+   * state.json records and the reboot-restore offer). Called only after a successful
+   * restore, so a failed restore never wipes hashes for sessions still on disk.
+   */
+  prune(existingSessionIds: Iterable<string>): number {
+    const keep = new Set(existingSessionIds);
+    let removed = 0;
+    for (const sessionId of [...this.lastReported.keys()]) {
+      if (keep.has(sessionId)) continue;
+      this.lastReported.delete(sessionId);
+      removed++;
+    }
+    const capped = this.capReported();
+    if (removed > 0 || capped > 0) this.persistReported();
+    return removed;
+  }
+
+  /** Record and persist one attempt; re-insertion makes the cap drop the least recent. */
+  private recordReported(sessionId: string, hash: string): void {
+    this.lastReported.delete(sessionId);
+    this.lastReported.set(sessionId, hash);
+    this.capReported();
+    this.persistReported();
+  }
+
+  /** Drop the oldest insertions above the cap; returns how many were dropped. */
+  private capReported(): number {
+    let dropped = 0;
+    while (this.lastReported.size > MAX_AUTO_REPORT_HASHES) {
+      const oldest = this.lastReported.keys().next().value;
+      if (oldest === undefined) break;
+      this.lastReported.delete(oldest);
+      dropped++;
+    }
+    return dropped;
+  }
+
+  private persistReported(): void {
+    const persistence = this.ports.persistence;
+    if (!persistence) return;
+    try {
+      persistence.save(this.lastReported);
+    } catch (err) {
+      this.ports.log?.(`[AutoReport] failed to persist reported-response hashes: ${getErrorMessage(err)}`);
+    }
   }
 
   /** Test hook: the last reported response hash for one session. */

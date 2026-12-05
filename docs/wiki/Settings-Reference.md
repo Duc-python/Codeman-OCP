@@ -179,13 +179,15 @@ the finished turn's response is read before either can start the next turn. The 
 "pane ready" idle is not a turn and posts nothing, even when the response reader would
 return the startup TUI. The same response is never reported twice, keep-alive turns and
 empty responses are skipped, and a failed post is logged once and not retried for that
-response. A session without a parent never reads a transcript and never posts, so your
-own sessions are unchanged. An explicit off disables it for child sessions too. The
-completed-turn flag is in memory: after a server restart or a pane respawn the session
-reports again only after its next completed turn. Known limitation: an opencode session
-with no provider selected has no transcript, so after a completed turn the response reader
-can return TUI screen text and that is what gets reported; auto-report does not try to
-classify TUI chrome.
+response. The per-session hash is saved best-effort in `agent-auto-report.json` in the
+data dir (atomic tmp + rename, capped at 1000, pruned to the sessions that came back), so
+a restart does not post the same answer again. A session without a parent never reads a
+transcript and never posts, so your own sessions are unchanged. An explicit off disables
+it for child sessions too. The completed-turn flag is in memory: after a server restart
+or a pane respawn the session reports again only after its next completed turn. Known
+limitation: an opencode session with no provider selected has no transcript, so after a
+completed turn the response reader can return TUI screen text and that is what gets
+reported; auto-report does not try to classify TUI chrome.
 
 **Experimental agent coordination** (under **Cross-session features**, synced, off by
 default) turns on the `codeman agent inspect`, `stage` and `submit` commands: bounded,
