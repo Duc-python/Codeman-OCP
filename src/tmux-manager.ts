@@ -2410,7 +2410,7 @@ export class TmuxManager extends EventEmitter implements TerminalMultiplexer {
    * via `tmux setenv` so secret values (e.g., OPENCODE_API_KEY) never appear in the bash
    * command line (visible in `ps`). This also sidesteps shell-metachar injection via keys.
    */
-  private buildEnvExports(sessionId: string, muxName: string, mode: SessionMode): string[] {
+  private buildEnvExports(sessionId: string, muxName: string, mode: SessionMode, parentSessionId?: string): string[] {
     const entry = getCli(mode);
 
     // Per-CLI colour/identity vars, straight from the entry. `unset` before `export` is
@@ -2444,6 +2444,9 @@ export class TmuxManager extends EventEmitter implements TerminalMultiplexer {
       'export CODEMAN_MUX=1',
       `export CODEMAN_SESSION_ID=${sessionId}`,
       `export CODEMAN_MUX_NAME=${muxName}`,
+      // The spawning session, so `codeman agent report` can find the lead without an
+      // id baked into the prompt. Absent at the root: the CLI then refuses (`--to`).
+      ...(parentSessionId ? [`export CODEMAN_PARENT_SESSION_ID=${parentSessionId}`] : []),
       // Only exported when the server has stamped the real URL (scheme+host+port,
       // set in WebServer.start()). A hardcoded fallback here exported the wrong
       // scheme on HTTPS installs; leaving the variable unset makes in-session
@@ -2684,6 +2687,7 @@ export class TmuxManager extends EventEmitter implements TerminalMultiplexer {
       advisorModel,
       keepWarm,
       spawnedByAgent,
+      parentSessionId,
       historyLimit = DEFAULT_TMUX_HISTORY_LIMIT,
       remote,
       docker,
@@ -2748,7 +2752,7 @@ export class TmuxManager extends EventEmitter implements TerminalMultiplexer {
       if (message) throw new Error(message);
     }
 
-    const envExportsStr = this.buildEnvExports(sessionId, muxName, mode).join(' && ');
+    const envExportsStr = this.buildEnvExports(sessionId, muxName, mode, parentSessionId).join(' && ');
 
     const { command: statusLineCommand, state: statusLine } = await this._resolveStatusLine(
       mode,
@@ -3059,6 +3063,7 @@ export class TmuxManager extends EventEmitter implements TerminalMultiplexer {
       advisorModel,
       keepWarm,
       spawnedByAgent,
+      parentSessionId,
       remote,
       docker,
       cliName,
@@ -3077,7 +3082,7 @@ export class TmuxManager extends EventEmitter implements TerminalMultiplexer {
     // Resolve CLI binary directory based on mode
     const { pathExport } = this.buildPathExport(mode);
 
-    const envExportsStr = this.buildEnvExports(sessionId, muxName, mode).join(' && ');
+    const envExportsStr = this.buildEnvExports(sessionId, muxName, mode, parentSessionId).join(' && ');
 
     const { command: statusLineCommand, state: statusLine } = await this._resolveStatusLine(
       mode,

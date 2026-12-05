@@ -29,7 +29,7 @@ export function registerAgentCommands(program: Command): Command {
   const agent = program
     .command('agent')
     .description(
-      'Talk to other sessions from inside one (any CLI mode): list, spawn, send, wait, read, interrupt, rm, the inbox: post, assign, inbox, ack, and the experimental, opt-in inspect, stage, submit'
+      'Talk to other sessions from inside one (any CLI mode): list, spawn, send, wait, read, interrupt, rm, the inbox: post, report, assign, inbox, ack, and the experimental, opt-in inspect, stage, submit'
     );
 
   agent
@@ -240,19 +240,40 @@ export function registerAgentCommands(program: Command): Command {
   agent
     .command('post <id> <text...>')
     .description(
-      "Leave a message in another session's inbox (ONE quoted argument; multi-line is fine). Nothing is typed into its pane: it reads with `agent inbox`"
+      "Leave a message in another session's inbox (ONE quoted argument; multi-line is fine). Nothing is typed into its pane unless --wake adds one nudge; it reads with `agent inbox`"
     )
+    .option('--wake', 'After storing, type one nudge into the receiver so an idle agent reads its inbox now')
     .option('--json', 'Machine-readable output')
     // A message is often a file (`"$(cat task.md)"`) and markdown starts with `- ` or
     // `---` often enough; without this commander takes it for an unknown option.
     // `--json` and `-h` are still options: text that is exactly one goes after `--`.
     .allowUnknownOption()
-    .action((id: string, words: string[], options: { json?: boolean }) =>
+    .action((id: string, words: string[], options: { json?: boolean; wake?: boolean }) =>
       dispatch((mod) =>
         mod.run(Boolean(options.json), (deps) => {
           const message = mod.postTextFromArgs(words);
           if ('error' in message) return Promise.resolve(mod.fail(deps, message.error, mod.EXIT.refused));
-          return mod.agentPost(deps, { id, text: message.text });
+          return mod.agentPost(deps, { id, text: message.text, wake: Boolean(options.wake) });
+        })
+      )
+    );
+
+  agent
+    .command('report <text...>')
+    .description(
+      'Send a report to the lead that spawned you: store it in its inbox, then wake it (ONE quoted argument). --to names another target, --no-wake stores only'
+    )
+    .option('--to <id>', 'Report target (default: CODEMAN_PARENT_SESSION_ID, the session that spawned this one)')
+    .option('--no-wake', 'Store the report only; do not type a nudge into the target')
+    .option('--json', 'Machine-readable output')
+    // Same reason as post: a report read from a markdown file often starts with `-`.
+    .allowUnknownOption()
+    .action((words: string[], options: { to?: string; wake: boolean; json?: boolean }) =>
+      dispatch((mod) =>
+        mod.run(Boolean(options.json), (deps) => {
+          const message = mod.postTextFromArgs(words);
+          if ('error' in message) return Promise.resolve(mod.fail(deps, message.error, mod.EXIT.refused));
+          return mod.agentReport(deps, { text: message.text, to: options.to, wake: options.wake });
         })
       )
     );

@@ -20,6 +20,7 @@ import {
   agentLs,
   agentPost,
   agentRead,
+  agentReport,
   agentRm,
   agentSend,
   agentSpawn,
@@ -34,6 +35,7 @@ import {
   describeRequestError,
   httpRequest,
   inboxCell,
+  INBOX_WAKE_NUDGE,
   inputRefusal,
   isSelfSession,
   MIN_ID_PREFIX_LENGTH,
@@ -62,14 +64,15 @@ function ctx(overrides: Partial<AgentContext> = {}): AgentContext {
 /** Recording transport: answers from a queue (or a resolver) and keeps every call. */
 function fakeDeps(
   answer: ((options: RequestOptions) => ApiResponse) | ApiResponse[],
-  json = false
+  json = false,
+  context: AgentContext = ctx()
 ): AgentDeps & { calls: RequestOptions[]; out: string[]; err: string[] } {
   const calls: RequestOptions[] = [];
   const out: string[] = [];
   const err: string[] = [];
   const queue = Array.isArray(answer) ? [...answer] : undefined;
   return {
-    ctx: ctx(),
+    ctx: context,
     calls,
     out,
     err,
@@ -115,6 +118,12 @@ describe('resolveAgentContext (guard)', () => {
 
   it('needs its own session id to tell self from others', () => {
     expect(() => resolveAgentContext({ ...inside, CODEMAN_SESSION_ID: '' }, () => ({}))).toThrow(/CODEMAN_SESSION_ID/);
+  });
+
+  it('reads CODEMAN_PARENT_SESSION_ID when the pane has a parent, and leaves it absent at the root', () => {
+    expect(resolveAgentContext({ ...inside, CODEMAN_PARENT_SESSION_ID: OTHER }, () => ({})).parentId).toBe(OTHER);
+    expect(resolveAgentContext({ ...inside, CODEMAN_PARENT_SESSION_ID: '  ' }, () => ({})).parentId).toBeUndefined();
+    expect(resolveAgentContext(inside, () => ({})).parentId).toBeUndefined();
   });
 
   it('takes the password from the environment first, the .env file second, and none means open', () => {
@@ -761,6 +770,80 @@ describe('agent inbox verbs', () => {
     expect(deps.err.join('')).toMatch(/CONFLICT: Inbox of x is full/);
   });
 
+  it('post --wake stores first, then sends exactly one nudge through the input route', async () => {
+    const deps = fakeDeps([ok({ message: MSG, pending: 1, unseen: 1 }), ok({ delivered: true })]);
+    expect(await agentPost(deps, { id: OTHER, text: 'done', wake: true })).toBe(EXIT.ok);
+
+    expect(deps.calls.map((call) => `${call.method} ${call.path}`)).toEqual([
+      `POST /api/v1/sessions/${OTHER}/inbox`,
+      `POST /api/v1/sessions/${OTHER}/input`,
+    ]);
+    expect(deps.calls[1].body).toEqual({
+      input: `${INBOX_WAKE_NUDGE}\r`,
+      useMux: true,
+      clientId: `codeman-agent-cli-${SELF.slice(0, 8)}-post-1700000000000`,
+      seq: 1_700_000_000_000,
+    });
+    expect(deps.out.join('')).toMatch(/posted to 94990c6d \(1 pending, 1 unseen; receiver woken\)/);
+  });
+
+  it('post never wakes when the store failed', async () => {
+    const deps = fakeDeps([apiError(409, 'CONFLICT', 'Inbox of x is full (200 messages).')]);
+    expect(await agentPost(deps, { id: OTHER, text: 'x', wake: true })).toBe(EXIT.error);
+    expect(deps.calls).toHaveLength(1);
+    expect(deps.calls[0].path).toBe(`/api/v1/sessions/${OTHER}/inbox`);
+  });
+
+  it('post --wake reports woken:false when the nudge was not delivered', async () => {
+    const deps = fakeDeps([ok({ pending: 1, unseen: 1 }), ok({ delivered: false })], true);
+    expect(await agentPost(deps, { id: OTHER, text: 'x', wake: true })).toBe(EXIT.ok);
+    expect(JSON.parse(deps.out.join(''))).toMatchObject({
+      pending: 1,
+      unseen: 1,
+      woken: false,
+      wake_error: expect.stringMatching(/not delivered/),
+    });
+    expect(deps.err.join('')).toMatch(/stored, but the wake nudge was not delivered/);
+  });
+
+  it('report resolves --to, posts the text, then wakes the lead by default', async () => {
+    const deps = fakeDeps([ok({ pending: 1, unseen: 1 }), ok({ delivered: true })], false, ctx({ parentId: THIRD }));
+    expect(await agentReport(deps, { text: 'all green', to: OTHER })).toBe(EXIT.ok);
+    expect(deps.calls.map((call) => `${call.method} ${call.path}`)).toEqual([
+      `POST /api/v1/sessions/${OTHER}/inbox`,
+      `POST /api/v1/sessions/${OTHER}/input`,
+    ]);
+    expect(deps.calls[0].body).toEqual({ text: 'all green' });
+    expect((deps.calls[1].body as { input: string }).input).toBe(`${INBOX_WAKE_NUDGE}\r`);
+    expect(deps.out.join('')).toMatch(/report posted to 94990c6d \(1 pending, 1 unseen, lead woken\)/);
+  });
+
+  it('report falls back to CODEMAN_PARENT_SESSION_ID and returns the resolved target as JSON', async () => {
+    const deps = fakeDeps([ok({ pending: 2, unseen: 2 }), ok({ delivered: true })], true, ctx({ parentId: OTHER }));
+    expect(await agentReport(deps, { text: 'done' })).toBe(EXIT.ok);
+    expect(JSON.parse(deps.out.join(''))).toMatchObject({ target: OTHER, pending: 2, unseen: 2, woken: true });
+  });
+
+  it('report refuses (exit 4) before any request when no target is available', async () => {
+    const deps = fakeDeps([]);
+    expect(await agentReport(deps, { text: 'done' })).toBe(EXIT.refused);
+    expect(deps.calls).toEqual([]);
+    expect(deps.err.join('')).toMatch(/pass --to <id>.*CODEMAN_PARENT_SESSION_ID/);
+  });
+
+  it('report --no-wake stores the report without typing into the target', async () => {
+    const deps = fakeDeps([ok({ pending: 1, unseen: 1 })], true);
+    expect(await agentReport(deps, { text: 'done', to: OTHER, wake: false })).toBe(EXIT.ok);
+    expect(deps.calls).toHaveLength(1);
+    expect(JSON.parse(deps.out.join(''))).toMatchObject({ target: OTHER, pending: 1, unseen: 1, woken: false });
+  });
+
+  it('report does not wake when the store failed', async () => {
+    const deps = fakeDeps([apiError(409, 'CONFLICT', 'Inbox of x is full (200 messages).')]);
+    expect(await agentReport(deps, { text: 'done', to: OTHER })).toBe(EXIT.error);
+    expect(deps.calls).toHaveLength(1);
+  });
+
   it('post takes ONE argument and refuses an empty one before any request', async () => {
     expect(postTextFromArgs(['a\nb'])).toEqual({ text: 'a\nb' });
     expect(postTextFromArgs(['a', 'b'])).toEqual({ error: expect.stringMatching(/ONE argument, got 2/) });
@@ -907,6 +990,32 @@ describe('help texts carry the traps the skill documents', () => {
       { words: ['-v is great'], json: false },
       { words: ['hi'], json: true },
     ]);
+  });
+
+  it('post --wake and report --to/--no-wake are in the help', () => {
+    expect(sub('post').options.find((o) => o.long === '--wake')).toBeDefined();
+    expect(sub('post').description()).toMatch(/--wake/);
+    expect(sub('report').options.map((o) => o.long)).toEqual(expect.arrayContaining(['--to', '--no-wake']));
+  });
+
+  it('report takes text that starts with "-" and parses its target options', async () => {
+    const run = async (args: string[]) => {
+      const program = new Command();
+      program.exitOverride();
+      const report = registerAgentCommands(program).commands.find((c) => c.name() === 'report')!;
+      let got: { words: string[]; to?: string; wake: boolean } | undefined;
+      report.action((words: string[], o: { to?: string; wake: boolean }) => {
+        got = { words, to: o.to, wake: o.wake };
+      });
+      await program.parseAsync(['node', 'codeman', 'agent', 'report', ...args]);
+      return got;
+    };
+    expect(await run(['- done\nnext', '--to', 'abcdefgh'])).toEqual({
+      words: ['- done\nnext'],
+      to: 'abcdefgh',
+      wake: true,
+    });
+    expect(await run(['done', '--no-wake'])).toEqual({ words: ['done'], to: undefined, wake: false });
   });
 
   it('rm does not claim a lineage check it does not make', () => {

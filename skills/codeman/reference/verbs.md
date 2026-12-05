@@ -780,7 +780,9 @@ Every session has an inbox. A message posted there is stored, not typed: the rec
 pane is untouched, no turn starts, and the text may span several lines. The receiver
 reads when it is ready. Use it for results a worker hands back, for a follow-up task a
 busy worker should pick up after its current one, and for anything longer than one
-composer line. Use `send` when you want a turn to start now.
+composer line. Use `send` when you want a turn to start now. `post --wake` and `report`
+are the deliberate exception: they store the message first, then type one nudge line so
+an idle receiver reads the inbox now.
 
 **Check your own inbox at the start of every task and before you report done.** It is
 cheap (`inbox --json`), and mail from another agent is easy to miss otherwise. When you
@@ -788,7 +790,11 @@ are idle and can block, park on `inbox --wait`; an MCP client can call `read_inb
 `wait_ms` instead.
 
 ```bash
+codeman agent report "what you did"            # finish a task: post to your parent/lead, then wake it
+codeman agent report "what you did" --to "$LEAD"   # when CODEMAN_PARENT_SESSION_ID is not set
+codeman agent report "what you did" --no-wake   # store only (the old post behaviour)
 codeman agent post "$WORKER" "$(cat task.md)"   # ONE quoted argument; prints pending/unseen
+codeman agent post "$WORKER" 'read your inbox' --wake   # store, then nudge an idle worker
 codeman agent assign "$W1" "$W2" --file task.md # SAME brief to several workers: store, then start each turn
 codeman agent assign "$W1" "$W2" --post-only    # store only; no turn starts
 codeman agent inbox --wait --timeout 300000     # your own inbox; blocks while nothing is new
@@ -796,6 +802,14 @@ codeman agent ack <id> [<id>…]                  # remove what you handled, by 
 codeman agent inbox "$WORKER"                   # peek at someone else's: marks nothing
 codeman agent ls                                # INBOX column: pending (new), parked
 ```
+
+**Finish with `report`.** A session spawned by another gets `CODEMAN_PARENT_SESSION_ID`
+in its pane environment. `report` resolves the target in this order: `--to`, then that
+variable; with neither it refuses (exit 4) and tells you to pass `--to`. It posts the
+text, then wakes the target with one nudge line, so the lead sees the handoff without
+polling. `--no-wake` stores the report only. `--json` includes the resolved `target` and
+`woken`; a wake that cannot be delivered is reported there (`wake_error`) without losing
+the stored report.
 
 **Assign is the durable fan-out.** A lead with a brief for several workers should not
 loop `send` by hand: `assign` posts the SAME brief into every inbox first, then sends
@@ -830,9 +844,12 @@ Rules that matter:
 - **Full means refused.** 200 messages or 512 KiB per inbox, 16 KiB per message. A full
   inbox answers 409 and stores nothing; the oldest is never dropped. Messages expire 12
   hours after they were posted.
-- **Nobody is woken automatically.** The server never types into a receiver's pane, so
-  an idle agent only sees mail if it checks. Check at task start, park on `inbox --wait`
-  when idle, or call the MCP `read_inbox` tool. When `ls` shows a worker idle with unread
+- **Nobody is woken automatically.** The server never types into a receiver's pane on
+  its own, so an idle agent only sees mail if it checks. Check at task start, park on
+  `inbox --wait` when idle, or call the MCP `read_inbox` tool. The explicit exceptions
+  are `report` and `post --wake` (MCP: `post_message` with `wake: true`): after the
+  message is stored, they type one nudge line ("read your inbox") so the receiver acts
+  now; a failed store never sends the nudge. When `ls` shows a worker idle with unread
   mail and not parked, `send` it one line ("read your inbox: `codeman agent inbox`").
 - **Lifetime.** An inbox goes with its session on delete. A server restart empties all
   inboxes unless the user turned on *Keep agent inbox across restarts* in Settings.

@@ -345,12 +345,20 @@ describe('TmuxManager (unit)', () => {
   });
 
   describe('environment exports', () => {
-    const callBuildEnvExports = (mode: string) =>
+    const callBuildEnvExports = (mode: string, parentSessionId?: string) =>
       (
         manager as unknown as {
-          buildEnvExports(sessionId: string, muxName: string, mode: string): string[];
+          buildEnvExports(sessionId: string, muxName: string, mode: string, parentSessionId?: string): string[];
         }
-      ).buildEnvExports('session-1', 'codeman-abc12345', mode);
+      ).buildEnvExports('session-1', 'codeman-abc12345', mode, parentSessionId);
+
+    it('exports the spawning session as CODEMAN_PARENT_SESSION_ID', () => {
+      expect(callBuildEnvExports('claude', 'parent-1234')).toContain('export CODEMAN_PARENT_SESSION_ID=parent-1234');
+    });
+
+    it('leaves CODEMAN_PARENT_SESSION_ID absent when the session has no parent', () => {
+      expect(callBuildEnvExports('claude').some((line) => line.includes('CODEMAN_PARENT_SESSION_ID'))).toBe(false);
+    });
 
     it('keeps COLORTERM unset for OpenCode sessions', () => {
       expect(callBuildEnvExports('opencode')).toContain('unset COLORTERM');

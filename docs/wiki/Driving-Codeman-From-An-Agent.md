@@ -56,6 +56,9 @@ codeman agent send "$SID" 'run the tests, then print WORKDONE followed by _4711'
 codeman agent wait "$SID" --match WORKDONE_4711           # … and the wait on the joined form
 codeman agent interrupt "$SID"                            # a bare ESC, conversation intact
 codeman agent post "$SID" 'context for later, not a prompt'   # stored in its inbox, not typed into the pane
+codeman agent post "$SID" 'read your inbox' --wake        # store, then type one nudge so an idle worker reads it
+codeman agent report "what you did"                       # finish: post to your parent (CODEMAN_PARENT_SESSION_ID), wake it
+codeman agent report "what you did" --to "$LEAD" --no-wake    # explicit target, store only
 codeman agent inbox --wait --timeout 300000               # your own inbox: blocks while nothing is new
 codeman agent ack <msg-id>                                # remove what you handled (read never removes)
 codeman agent rm "$SID"                                   # any session except this one
