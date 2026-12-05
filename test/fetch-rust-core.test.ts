@@ -56,10 +56,9 @@ describe('release asset naming', () => {
     expect(platformAssetName('linux', 'arm64')).toBe('codeman-core-linux-arm64');
     expect(platformAssetName('darwin', 'arm64')).toBe('codeman-core-macos-arm64');
     expect(platformAssetName('win32', 'x64')).toBe('codeman-core-win-x64');
+    expect(platformAssetName('darwin', 'x64')).toBe('codeman-core-macos-x64');
     expect(platformAssetName('freebsd', 'x64')).toBeNull();
     expect(platformAssetName('linux', 'ia32')).toBeNull();
-    // Listed as "build locally" rather than promised by a release asset.
-    expect(platformAssetName('darwin', 'x64')).toBeNull();
     expect(platformAssetName('win32', 'arm64')).toBeNull();
     expect(releaseTag('1.52.1')).toBe('codeman@1.52.1');
   });
@@ -67,7 +66,7 @@ describe('release asset naming', () => {
   it('matches the platform matrix in the release workflow', () => {
     const workflow = readFileSync(join(process.cwd(), '.github/workflows/release.yml'), 'utf8');
     const platforms = [...workflow.matchAll(/^\s+- platform: (\S+)$/gm)].map((match) => match[1]);
-    expect(platforms.sort()).toEqual(['linux-arm64', 'linux-x64', 'macos-arm64', 'win-x64']);
+    expect(platforms.sort()).toEqual(['linux-arm64', 'linux-x64', 'macos-arm64', 'macos-x64', 'win-x64']);
   });
 });
 

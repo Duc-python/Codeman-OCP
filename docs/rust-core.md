@@ -44,8 +44,8 @@ running `process.platform`/`process.arch`:
 | Linux         | x64          | `codeman-core-linux-x64`   | yes             |
 | Linux         | arm64        | `codeman-core-linux-arm64` | yes             |
 | macOS         | arm64        | `codeman-core-macos-arm64` | yes             |
+| macOS         | x64          | `codeman-core-macos-x64`   | yes             |
 | Windows       | x64          | `codeman-core-win-x64`     | yes             |
-| macOS         | x64          | — (build locally)          | yes, once built |
 | Windows       | arm64        | — (build locally)          | yes, once built |
 | anything else | —            | —                          | JS fallback     |
 
@@ -127,8 +127,8 @@ uses no release secrets. To use one, extract the matching artifact into
 `dist/rust/` on the target machine; auto-activation then picks it up.
 
 `.github/workflows/release.yml` has a `rust-core` matrix that, when Codeman
-itself was published, builds the sidecar on linux-x64, linux-arm64, macos-arm64
-and win-x64, then uploads `codeman-core-<platform>` and its
+itself was published, builds the sidecar on linux-x64, linux-arm64, macos-arm64,
+macos-x64 and win-x64, then uploads `codeman-core-<platform>` and its
 `.fingerprint.json` to the `codeman@<version>` GitHub release with the workflow
 `GITHUB_TOKEN`. No new secrets are used and the npm publish step is unchanged.
 A failed sidecar build shows as its own job and never rolls back npm; rerun that
@@ -157,8 +157,8 @@ the unchanged `readFile` implementation.
   non-executable binaries, unknown/empty values, explicit opt-in job wiring,
   and the real staged binary when present.
 - `test/rust-core-binary-compat.test.ts` — ELF/Mach-O/PE header fixtures for
-  linux-x64, linux-arm64, macos-arm64 and win32-x64, truncated/unknown files,
-  foreign-binary auto-off without a spawn, and the explicit override.
+  linux-x64, linux-arm64, macos-arm64, macos-x64 and win32-x64, truncated/unknown
+  files, foreign-binary auto-off without a spawn, and the explicit override.
 - `test/fetch-rust-core.test.ts` — asset naming, fingerprint validation,
   atomic 0755 staging, local `file://` and injected downloaders.
 - `test/rust-core-integration.test.ts` — sidecar protocol, real-binary parity,

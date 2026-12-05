@@ -33,11 +33,11 @@ const HEX64 = /^[0-9a-f]{64}$/i;
 const ASSET_OS = { linux: 'linux', darwin: 'macos', win32: 'win' };
 
 /**
- * The four combinations `.github/workflows/release.yml` publishes. Keep in sync
+ * The five combinations `.github/workflows/release.yml` publishes. Keep in sync
  * with its `rust-core` matrix; a platform outside this set has no downloadable
  * asset and the caller is told to build locally instead.
  */
-const RELEASE_TARGETS = new Set(['linux-x64', 'linux-arm64', 'macos-arm64', 'win-x64']);
+const RELEASE_TARGETS = new Set(['linux-x64', 'linux-arm64', 'macos-arm64', 'macos-x64', 'win-x64']);
 
 export function releaseTag(version) {
   return `codeman@${version}`;

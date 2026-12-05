@@ -67,6 +67,9 @@ describe('binary header detection', () => {
     expect(detectRustCoreBinaryTargets(writeHeaderFixture(tempDir, 'macos-arm64', machOHeader('arm64')))).toEqual([
       { platform: 'darwin', arch: 'arm64' },
     ]);
+    expect(detectRustCoreBinaryTargets(writeHeaderFixture(tempDir, 'macos-x64', machOHeader('x64')))).toEqual([
+      { platform: 'darwin', arch: 'x64' },
+    ]);
   });
 
   it('reads every slice of a universal macOS binary', () => {
