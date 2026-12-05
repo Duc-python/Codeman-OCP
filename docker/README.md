@@ -7,7 +7,7 @@ This folder contains the Compose configuration, server image Dockerfile, and env
 From a fresh clone, on Linux:
 
 ```sh
-git clone https://github.com/Ark0N/Codeman.git && cd Codeman
+git clone https://github.com/Duc-python/Codeman-OCP.git && cd Codeman-OCP
 bash docker/Start-Codeman.sh
 ```
 

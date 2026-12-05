@@ -1590,7 +1590,7 @@ describe('install.sh no-admin route', () => {
 
   it('builds the archive URL from the repository and branch, on GitHub only', () => {
     const url = (env: NodeJS.ProcessEnv) => drive('source_tarball_url || echo REFUSED', env).stdout.trim();
-    expect(url({})).toBe('https://github.com/Ark0N/Codeman/archive/master.tar.gz');
+    expect(url({})).toBe('https://github.com/Duc-python/Codeman-OCP/archive/master.tar.gz');
     expect(url({ CODEMAN_REPO_URL: 'https://github.com/someone/fork.git', CODEMAN_BRANCH: 'feat/x' })).toBe(
       'https://github.com/someone/fork/archive/feat/x.tar.gz'
     );

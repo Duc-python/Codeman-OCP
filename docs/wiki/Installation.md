@@ -20,13 +20,12 @@ CLI is installed and signed in, a read of your own GitHub Copilot quota every 10
 ## Route A: the installer (recommended)
 
 ```bash
-curl -fsSL https://getcodeman.com/install | bash
+curl -fsSL https://raw.githubusercontent.com/Duc-python/Codeman-OCP/master/install.sh | bash
 ```
 
 This installs Node.js, tmux and a build toolchain if they are missing (node-pty ships no
-Linux prebuild, so it compiles from source), clones Codeman into `~/.codeman/app`, and
-builds it. On a Mac, the [Codeman app](#on-a-mac-the-codeman-app) can run this installer
-for you, with no Terminal.
+Linux prebuild, so it compiles from source), clones this fork into `~/.codeman/app`, and
+builds it.
 
 It starts by printing what it found (git, Node, tmux, build tools, agent CLIs, Tailscale,
 an existing install), then asks everything it needs up front, then does the work
@@ -86,9 +85,9 @@ install.sh agent <id>   # install one agent CLI and nothing else, also next to a
 **Flags** answer the questions from the command line and pipe through `bash -s --`:
 
 ```bash
-curl -fsSL https://getcodeman.com/install | bash -s -- --tailscale --service
-curl -fsSL https://getcodeman.com/install | bash -s -- --lan --password 'x' --service
-curl -fsSL https://getcodeman.com/install | bash -s -- --local --run
+curl -fsSL https://raw.githubusercontent.com/Duc-python/Codeman-OCP/master/install.sh | bash -s -- --tailscale --service
+curl -fsSL https://raw.githubusercontent.com/Duc-python/Codeman-OCP/master/install.sh | bash -s -- --lan --password 'x' --service
+curl -fsSL https://raw.githubusercontent.com/Duc-python/Codeman-OCP/master/install.sh | bash -s -- --local --run
 ```
 
 `--tailscale` / `--lan` / `--local` answer the access question, `--name <n>` / `--no-rename`
@@ -141,7 +140,7 @@ a password, takes this route too. The summary then reads `could not confirm that
 account may use sudo`, and to use `sudo` anyway:
 
 ```bash
-curl -fsSL https://getcodeman.com/install | CODEMAN_NO_ADMIN=0 bash
+curl -fsSL https://raw.githubusercontent.com/Duc-python/Codeman-OCP/master/install.sh | CODEMAN_NO_ADMIN=0 bash
 ```
 
 What to know about it:
@@ -167,27 +166,30 @@ What to know about it:
   `~/.codeman/runtime/node/bin` is added to your PATH, so a CLI installed with
   `npm install -g` is found as well.
 
-## Route B: npm
+## Route B: npm, from this repository
 
 ```bash
-npm install -g aicodeman
+git clone https://github.com/Duc-python/Codeman-OCP.git
+cd Codeman-OCP
+npm install
+npm run build
+npm install -g .
 codeman web
 ```
 
-The npm package is named `aicodeman`; the product is Codeman. Both `codeman` and
+The local package is named `aicodeman`; the product is Codeman-OCP. Both `codeman` and
 `aicodeman` are installed as commands.
 
 The trade-off against Route A: no guided network setup, and the in-app self-updater does
-not apply. npm installs report as non-updatable in **App Settings → System → Updates**, and
-you update with `npm update -g aicodeman`.
+not apply. Re-run `git pull && npm install && npm run build && npm install -g .` to update.
 
 ## Route C: git clone
 
 For contributing, or for running unreleased code.
 
 ```bash
-git clone https://github.com/Ark0N/Codeman.git
-cd Codeman
+git clone https://github.com/Duc-python/Codeman-OCP.git
+cd Codeman-OCP
 npm install            # postinstall builds the vendored xterm addon bundles
 npm run dev            # dev server on http://localhost:3000
 ```
@@ -213,7 +215,7 @@ the host's Docker socket. You need Docker with the Compose v2 plugin (2.27.2 or 
 an account that can use Docker without sudo (on Linux, the `docker` group). Then, on Linux:
 
 ```bash
-git clone https://github.com/Ark0N/Codeman.git && cd Codeman
+git clone https://github.com/Duc-python/Codeman-OCP.git && cd Codeman-OCP
 bash docker/Start-Codeman.sh
 ```
 
@@ -227,84 +229,7 @@ in once, and the login is kept in the data folder.
 Run the script again after updating rather than a plain `docker compose up`, so the rebuilt
 image, the refreshed volumes and the entrypoint arrive together. The full guide, including
 Unraid, storage and networking options, is
-[`docker/README.md`](https://github.com/Ark0N/Codeman/blob/master/docker/README.md).
-
-## On a Mac: the Codeman app
-
-[Download Codeman.dmg](https://github.com/Ark0N/Codeman/releases/latest/download/Codeman.dmg):
-one universal app for Apple Silicon and Intel, macOS 11.3 or later.
-
-A small native app that opens Codeman in its own window. Its first screen has two tabs:
-
-- **This Mac** looks for Codeman here and offers what fits: *Open Codeman* when it runs,
-  *Start Codeman* when it is installed but stopped, *Install Codeman on this Mac* when it is
-  not there. It also lists the Codeman servers of yours that already run on this Mac (one
-  started by hand in a terminal, say) and offers to connect to those; it never starts a
-  second one next to them. Install runs [the installer](#route-a-the-installer-recommended)
-  for you, with no Terminal and no administrator password: it asks which coding agent to
-  install (only when the Mac has none, and *Skip for now* is there) and who may reach
-  Codeman (this Mac only, or the local network with a password), then shows the install as
-  a checklist. *Add a coding agent* on this tab (*Add a Coding Agent to This Mac…* in the app menu) installs one later.
-- **Another machine** connects to Codeman by address, a tailnet name included, and keeps
-  the password in the Keychain. *Codeman is not installed there yet?* opens Terminal and
-  runs the installer on that machine over SSH.
-
-On a MacBook Pro with a PROLED XDR display, whose lid logo lights up,
-**View > Blink Apple Logo** makes the logo show what your agents are doing: it breathes while
-they work, blinks when one waits for you and flashes three times when one needs permission.
-Each state can take another style under **View > Apple Logo Blink Styles**. It is off until
-you turn it on, and the menu only exists on such a Mac.
-
-**Codeman > Keep This Mac Awake** stops the Mac from going to sleep while your agents work
-on it (**While Agents Work**, plus 5 minutes after the last one stops), or for as long as
-the app is open (**Always**). It is off until you choose, only acts for a Codeman running
-on this Mac, needs no password, and ends when the app quits. On a MacBook it pauses on
-battery unless you untick **Only When Plugged In**, and **With the Lid Closed** keeps a
-closed MacBook awake too, with no password and never on battery. Codeman 1.50.1 installed
-a small helper for this behind your administrator password. It is no longer used:
-**Remove the Old Lid Helper…** in the same menu takes it away.
-
-### First launch
-
-1. Open `Codeman.dmg` and drag Codeman into Applications.
-2. Open Codeman from Applications. macOS asks once whether to open an app downloaded from
-   the internet: click **Open**.
-3. On macOS 15 and later, the first connection to an address on your local network (a LAN
-   IP, a `.local` name) makes macOS ask whether Codeman may use the local network, and that
-   first attempt can fail while the question is open: connect again after answering. If
-   you denied it, turn Codeman on in **System Settings > Privacy & Security > Local
-   Network**.
-
-What to know about it:
-
-- **Quitting the app does not stop Codeman.** An install from the app runs Codeman as a
-  LaunchAgent that starts at login, so agents keep working with the window closed, and a
-  browser or phone reaches it as before.
-- **Codeman's page needs the WebKit of Safari 16.4.** The app starts on macOS 11.3, but
-  Codeman itself needs macOS 13.3 or later, or macOS 11 or 12 with Safari 16.4 or later
-  installed. On an older WebKit the app says so and does not connect.
-- **The install from the app needs macOS 15, or a tmux that is already there.** tmux comes
-  from the tmux project's own builds, which need macOS 15. On an older Mac without tmux the
-  app offers Terminal instead, where Homebrew installs it (that takes an administrator once).
-- **The install from the app reaches as far as the local network.** Tailscale needs its own
-  login and setup, which the installer does at a terminal: choose *Install in Terminal
-  instead*, or run `install.sh tailscale` afterwards.
-- **Self-signed HTTPS is refused.** A server started with `codeman web --https` uses a
-  self-signed certificate, which macOS's WebKit rejects. Use `http://127.0.0.1:3000` for a
-  server on this Mac. For another machine, serve Codeman through `tailscale serve`
-  (`https://<machine>.<tailnet>.ts.net` has a real certificate) or a reverse proxy with a
-  real certificate.
-- **The Codeman it installs is an ordinary installer install,** made on the
-  [route without administrator rights](#without-administrator-rights), so
-  [Updating](#updating) and [Uninstalling](#uninstalling) below apply to it.
-- **The app does not update itself yet.** Download the new `Codeman.dmg` and drag it over
-  the old copy.
-- **Deleting the app leaves Codeman running.** The app's own settings are in
-  `~/Library/Application Support/Codeman/`, and its saved passwords in the Keychain under
-  *Codeman Desktop*.
-
-Everything else, including how to build it yourself:
-[`packages/desktop/README.md`](https://github.com/Ark0N/Codeman/blob/master/packages/desktop/README.md).
+[`docker/README.md`](https://github.com/Duc-python/Codeman-OCP/blob/master/docker/README.md).
 
 ## Installing an agent CLI
 
@@ -370,7 +295,7 @@ Full detail, including logs and the self-updater, is in
 | ------------- | ----------------------------------------------------------------- |
 | Installer     | Re-run the one-liner, or **App Settings → System → Updates** in the UI. |
 | Installer, without git | Re-run the one-liner. The in-app updater says so instead of offering an update. |
-| npm           | `npm update -g aicodeman`                                          |
+| npm (this repo) | `git pull && npm install && npm run build && npm install -g .`    |
 | git clone     | `git pull && npm install && npm run build`, then restart.          |
 | Docker Compose | `git pull`, then re-run `Start-Codeman.sh`. The in-app updater works too, and refuses a release that changes the container definition until you re-run the script. |
 
@@ -400,7 +325,7 @@ them.
 ## Windows (WSL)
 
 ```powershell
-wsl bash -c "curl -fsSL https://getcodeman.com/install | bash"
+wsl bash -c "curl -fsSL https://raw.githubusercontent.com/Duc-python/Codeman-OCP/master/install.sh | bash"
 ```
 
 Codeman requires tmux, so Windows runs it inside

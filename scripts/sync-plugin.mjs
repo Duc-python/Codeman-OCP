@@ -2,7 +2,7 @@
 /**
  * @fileoverview Keep the Claude Code plugin in `plugins/codeman/` in step with its sources.
  *
- * The repo is its own plugin marketplace: `/plugin marketplace add Ark0N/Codeman` reads
+ * The repo is its own plugin marketplace: `/plugin marketplace add Duc-python/Codeman-OCP` reads
  * `.claude-plugin/marketplace.json` from the repo root, and the one plugin it lists is
  * `plugins/codeman/`, a small directory holding a plugin manifest, a README and a MIRROR of
  * `skills/codeman/`. Two facts make it a mirror rather than the source or a symlink:

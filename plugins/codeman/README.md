@@ -3,7 +3,7 @@
 The agent skill for [Codeman](https://getcodeman.com), the self-hosted mission control for AI coding agents. With it, a Claude Code session running inside Codeman can start other sessions, prompt them, block until they finish, read their answers and clean up, in plain English instead of API calls.
 
 ```
-/plugin marketplace add Ark0N/Codeman
+/plugin marketplace add Duc-python/Codeman-OCP
 /plugin install codeman@codeman
 ```
 

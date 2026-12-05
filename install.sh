@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Codeman Universal Installer
-# https://github.com/Ark0N/Codeman
+# https://github.com/Duc-python/Codeman-OCP
 #
-# Usage: curl -fsSL https://getcodeman.com/install | bash
-#        curl -fsSL https://getcodeman.com/install | bash -s -- [flags] [subcommand]
+# Usage: curl -fsSL https://raw.githubusercontent.com/Duc-python/Codeman-OCP/master/install.sh | bash
+#        curl -fsSL https://raw.githubusercontent.com/Duc-python/Codeman-OCP/master/install.sh | bash -s -- [flags] [subcommand]
 #
 # The flow: look at what is already on the machine, ask at most three
 # questions (how the dashboard is reached, optionally what to call this
@@ -36,7 +36,7 @@
 #   CODEMAN_INSTALL_DIR       - Custom install directory (default: ~/.codeman/app)
 #   CODEMAN_SKIP_SYSTEMD=1    - Skip systemd/launchd service setup prompt
 #   CODEMAN_NODE_VERSION      - Node.js major version to install (default: 22)
-#   CODEMAN_REPO_URL          - Custom git repository URL (default: upstream Codeman)
+#   CODEMAN_REPO_URL          - Custom git repository URL (default: this fork)
 #   CODEMAN_BRANCH            - Git branch to install (default: master)
 #   CODEMAN_HOST              - Preset the network binding and skip the prompt
 #                               (0.0.0.0 for LAN access, 127.0.0.1 for local-only)
@@ -80,7 +80,7 @@ done
 # `docker run -u` gives a process no USER, and set -u turns every message that
 # prints it into a crash.
 USER="${USER:-$(id -un 2>/dev/null || true)}"
-REPO_URL="${CODEMAN_REPO_URL:-https://github.com/Ark0N/Codeman.git}"
+REPO_URL="${CODEMAN_REPO_URL:-https://github.com/Duc-python/Codeman-OCP.git}"
 BRANCH="${CODEMAN_BRANCH:-master}"
 MIN_NODE_VERSION=18
 TARGET_NODE_VERSION="${CODEMAN_NODE_VERSION:-22}"
@@ -1160,7 +1160,7 @@ resolve_admin_mode() {
 # has no way back to offer.
 no_admin_override_hint() {
     if [[ "$NO_ADMIN_REASON" == "$NO_ADMIN_UNCONFIRMED" ]]; then
-        printf '%s' " If this account can use sudo, run this again with CODEMAN_NO_ADMIN=0 set (for the install line: curl -fsSL https://getcodeman.com/install | CODEMAN_NO_ADMIN=0 bash)."
+        printf '%s' " If this account can use sudo, run this again with CODEMAN_NO_ADMIN=0 set (for the install line: curl -fsSL https://raw.githubusercontent.com/Duc-python/Codeman-OCP/master/install.sh | CODEMAN_NO_ADMIN=0 bash)."
     fi
     return 0
 }
@@ -4526,7 +4526,7 @@ print_done_screen() {
         echo -e "    ${BOLD}Update${NC}    re-run the install line, or App Settings -> System -> Updates"
     fi
     echo -e "    ${BOLD}Terminal${NC}  ${CYAN}codeman tui${NC}   ${DIM}(session dashboard over SSH, e.g. from Termius)${NC}"
-    echo -e "    ${BOLD}Docs${NC}      https://github.com/Ark0N/Codeman/wiki"
+    echo -e "    ${BOLD}Docs${NC}      https://github.com/Duc-python/Codeman-OCP#readme"
     if [[ -z "$ts_url" ]] && [[ "$BIND_HOST" != "0.0.0.0" ]]; then
         echo -e "    ${BOLD}Phone${NC}     ${CYAN}bash $INSTALL_DIR/install.sh tailscale${NC}   ${DIM}(HTTPS on your tailnet, recommended)${NC}"
     fi
@@ -4850,8 +4850,8 @@ usage() {
     cat << 'EOF'
 Codeman installer
 
-  curl -fsSL https://getcodeman.com/install | bash
-  curl -fsSL https://getcodeman.com/install | bash -s -- [flags] [subcommand]
+  curl -fsSL https://raw.githubusercontent.com/Duc-python/Codeman-OCP/master/install.sh | bash
+  curl -fsSL https://raw.githubusercontent.com/Duc-python/Codeman-OCP/master/install.sh | bash -s -- [flags] [subcommand]
 
 Flags
   --tailscale | --lan | --local   How the dashboard is reached (question 1)

@@ -10,7 +10,7 @@ exposing an instance beyond `localhost`. The full model lives in
 
 Security fixes land on the latest published `codeman@X.Y.Z` release and `master`.
 Older versions are not patched — upgrade to the latest release (App Settings →
-Updates for git-clone installs, or `npm i -g aicodeman@latest`).
+Updates for git-clone installs, or re-run this fork's installer).
 
 | Version | Supported |
 | ------- | --------- |
@@ -23,7 +23,7 @@ Updates for git-clone installs, or `npm i -g aicodeman@latest`).
 
 Report privately via **GitHub's private vulnerability reporting**:
 the repository's **Security** tab → **Report a vulnerability**
-(<https://github.com/Ark0N/Codeman/security/advisories/new>). This opens a private
+(<https://github.com/Duc-python/Codeman-OCP/security/advisories/new>). This opens a private
 advisory thread with the maintainer.
 
 > Maintainer note: enable *Settings → Code security and analysis → Private

@@ -475,7 +475,7 @@ export const ARCHIVE_INSTALL_MARKER = '.install-source';
 /** How an `archive` install updates: the installer replaces it with a fresh build. */
 export const ARCHIVE_UPDATE_HINT =
   'This install has no git checkout, so it cannot update in place. Re-run the installer to update: ' +
-  'curl -fsSL https://getcodeman.com/install | bash';
+  'curl -fsSL https://raw.githubusercontent.com/Duc-python/Codeman-OCP/master/install.sh | bash';
 
 export function detectInstallKind(dir: string): InstallKind {
   // A container whose code is a bind-mounted checkout updates in place (the pull

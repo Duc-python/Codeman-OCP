@@ -516,7 +516,7 @@ export class DiscordApi {
         Authorization: `Bot ${this.token()}`,
         // A form body sets its own multipart Content-Type (with the boundary).
         ...(isForm ? {} : { 'Content-Type': 'application/json' }),
-        'User-Agent': 'DiscordBot (https://github.com/Ark0N/Codeman, 1)',
+        'User-Agent': 'DiscordBot (https://github.com/Duc-python/Codeman-OCP, 1)',
       },
       body: body === undefined ? undefined : isForm ? (body as FormData) : JSON.stringify(body),
       redirect: 'manual',

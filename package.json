@@ -1,8 +1,8 @@
 {
   "name": "aicodeman",
   "version": "1.52.1",
-  "description": "Self-hosted mission control for AI coding agents: run Claude Code, Codex, OpenCode, Gemini, DeepSeek, Grok and more 24/7 in tmux, from any device.",
-  "mcpName": "io.github.Ark0N/codeman",
+  "description": "Codeman-OCP: self-hosted mission control for AI coding agents, with OpenCode free-tier sessions through OCP (proxy rotation, server-created sessions, automatic continue).",
+  "mcpName": "io.github.Duc-python/codeman-ocp",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -169,12 +169,12 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Ark0N/Codeman.git"
+    "url": "git+https://github.com/Duc-python/Codeman-OCP.git"
   },
   "bugs": {
-    "url": "https://github.com/Ark0N/Codeman/issues"
+    "url": "https://github.com/Duc-python/Codeman-OCP/issues"
   },
-  "homepage": "https://getcodeman.com",
+  "homepage": "https://github.com/Duc-python/Codeman-OCP#readme",
   "files": [
     "dist",
     "scripts/postinstall.js",

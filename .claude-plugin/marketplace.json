@@ -1,10 +1,10 @@
 {
   "name": "codeman",
   "owner": {
-    "name": "Ark0N",
-    "url": "https://github.com/Ark0N"
+    "name": "Duc-python",
+    "url": "https://github.com/Duc-python"
   },
-  "description": "Codeman, self-hosted mission control for AI coding agents. Ships the codeman agent skill: let one Claude Code session spawn, prompt, wait on and read other sessions.",
+  "description": "Codeman-OCP, self-hosted mission control for AI coding agents with OpenCode free-tier sessions through OCP. Ships the codeman agent skill: let one Claude Code session spawn, prompt, wait on and read other sessions.",
   "plugins": [
     {
       "name": "codeman",
@@ -12,19 +12,12 @@
       "description": "Drive Codeman from inside a Claude Code session: spawn worker sessions, prompt them, wait for them, read their answers, clean up. Acts inside a Codeman-managed session; outside one it only reads saved Codex conversations offline.",
       "version": "1.52.1",
       "author": {
-        "name": "Ark0N",
-        "url": "https://github.com/Ark0N"
+        "name": "Duc-python",
+        "url": "https://github.com/Duc-python"
       },
-      "homepage": "https://getcodeman.com",
+      "homepage": "https://github.com/Duc-python/Codeman-OCP#readme",
       "category": "productivity",
-      "keywords": [
-        "codeman",
-        "orchestration",
-        "multi-agent",
-        "session-manager",
-        "tmux",
-        "claude-code"
-      ]
+      "keywords": ["codeman", "orchestration", "multi-agent", "session-manager", "tmux", "claude-code"]
     }
   ]
 }

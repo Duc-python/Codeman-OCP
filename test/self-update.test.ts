@@ -233,7 +233,7 @@ describe('detectInstallKind', () => {
     expect(detectInstallKind(dir)).toBe('archive');
     // Nothing to pull into, so it never self-updates in place; the hint names the installer.
     expect(canSelfUpdateInPlace('archive')).toBe(false);
-    expect(ARCHIVE_UPDATE_HINT).toContain('getcodeman.com/install');
+    expect(ARCHIVE_UPDATE_HINT).toContain('raw.githubusercontent.com/Duc-python/Codeman-OCP/master/install.sh');
     expect(ARCHIVE_UPDATE_HINT).not.toContain('npm i -g');
   });
 

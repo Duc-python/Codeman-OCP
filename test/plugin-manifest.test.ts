@@ -60,7 +60,7 @@ describe('Claude Code plugin (plugins/codeman)', () => {
     expect(plugin.name).toBe('codeman');
     expect(plugin.version).toBe(pkg.version);
     expect(plugin.license).toBe('MIT');
-    expect(plugin.repository).toBe('https://github.com/Ark0N/Codeman');
+    expect(plugin.repository).toBe('https://github.com/Duc-python/Codeman-OCP');
   });
 
   it('marketplace.json lists exactly that plugin, sourced from plugins/codeman, at the same version', () => {

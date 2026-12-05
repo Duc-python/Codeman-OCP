@@ -14,7 +14,7 @@
  */
 import { SECTION_LABELS, cleanLead, versionSection } from './whats-new.mjs';
 
-const REPO_URL = 'https://github.com/Ark0N/Codeman';
+const REPO_URL = 'https://github.com/Duc-python/Codeman-OCP';
 
 const TYPE_HEADING = /^### (?:Major|Minor|Patch) Changes\s*$/;
 const ITEM_START = /^- (?:[0-9a-f]{7,40}: )?(.*)$/;

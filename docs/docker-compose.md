@@ -22,7 +22,7 @@ The application container mounts the Docker daemon socket so Codeman can create 
 On Linux, clone the repository and run the start script:
 
 ```sh
-git clone https://github.com/Ark0N/Codeman.git && cd Codeman
+git clone https://github.com/Duc-python/Codeman-OCP.git && cd Codeman-OCP
 bash docker/Start-Codeman.sh
 ```
 

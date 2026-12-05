@@ -217,7 +217,7 @@ export function resolveSkillInstallDir(options: {
   if (!skillDir) return { error: `Mode ${mode} takes no Codeman agent skill` };
   if (!options.case && skillDir !== CLAUDE_AGENT_SKILL_DIR) {
     return {
-      error: `A user-level install for ${mode} goes through the skills installer: npx skills add Ark0N/Codeman --skill codeman -g (or pass --case <name>)`,
+      error: `A user-level install for ${mode} goes through the skills installer: npx skills add Duc-python/Codeman-OCP --skill codeman -g (or pass --case <name>)`,
     };
   }
   return { skillDir };

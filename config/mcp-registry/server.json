@@ -1,12 +1,12 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
-  "name": "io.github.Ark0N/codeman",
-  "title": "Codeman",
-  "description": "Start, prompt and read AI coding agent sessions (Claude Code, Codex, Gemini CLI and more) in Codeman",
+  "name": "io.github.Duc-python/codeman-ocp",
+  "title": "Codeman-OCP",
+  "description": "Start, prompt and read AI coding agent sessions in Codeman-OCP",
   "version": "1.52.1",
-  "websiteUrl": "https://getcodeman.com",
+  "websiteUrl": "https://github.com/Duc-python/Codeman-OCP#readme",
   "repository": {
-    "url": "https://github.com/Ark0N/Codeman",
+    "url": "https://github.com/Duc-python/Codeman-OCP",
     "source": "github"
   },
   "packages": [

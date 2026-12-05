@@ -8,21 +8,15 @@
   <em>Claude Code &bull; OpenCode &bull; Codex &bull; Antigravity &bull; Gemini &bull; Pi &bull; Grok &bull; DeepSeek &bull; OMP &bull; Copilot &bull; jcode &bull; Terminal - ひとつのダッシュボード &bull; あらゆるデバイス</em>
 </p>
 
-<p align="center">
-  <a href="https://github.com/Ark0N/Codeman/releases/latest/download/Codeman.dmg"><img src="https://img.shields.io/badge/Download_for_Mac-Codeman.dmg-2f6fe0?style=for-the-badge&logo=apple&logoColor=white&labelColor=000000" alt="Mac版Codemanをダウンロード(Codeman.dmg)" width="354"></a>
-  <br>
-  <sub>ネイティブMacアプリ:署名・公証済み、Apple SiliconとIntelに対応、macOS 11.3以降。<a href="#macの場合codemanアプリ">できること</a></sub>
-</p>
 
 <p align="center">
   <a href="https://opensource.org/licenses/MIT"><img src="https://img.shields.io/badge/License-MIT-1e3a5f?style=flat-square" alt="License: MIT"></a>
   <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-22%2B-22c55e?style=flat-square&logo=node.js&logoColor=white" alt="Node.js 22+"></a>
   <a href="https://www.typescriptlang.org/"><img src="https://img.shields.io/badge/TypeScript-5.9-3b82f6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript 5.9"></a>
   <a href="https://fastify.dev/"><img src="https://img.shields.io/badge/Fastify-5.x-1e3a5f?style=flat-square&logo=fastify&logoColor=white" alt="Fastify"></a>
-  <a href="https://www.npmjs.com/package/aicodeman"><img src="https://img.shields.io/npm/v/aicodeman?style=flat-square&label=npm&color=22c55e" alt="npmバージョン"></a>
-  <a href="https://github.com/Ark0N/Codeman/stargazers"><img src="https://img.shields.io/github/stars/Ark0N/Codeman?style=flat-square&color=eab308" alt="GitHubスター"></a>
-  <a href="https://github.com/Ark0N/Codeman/graphs/contributors"><img src="https://img.shields.io/github/contributors/Ark0N/Codeman?style=flat-square&color=3b82f6" alt="コントリビューター"></a>
-  <a href="https://github.com/Ark0N/Codeman/commits/master"><img src="https://img.shields.io/github/commit-activity/t/Ark0N/Codeman?style=flat-square&color=1e3a5f" alt="総コミット数"></a>
+  <a href="https://github.com/Duc-python/Codeman-OCP/stargazers"><img src="https://img.shields.io/github/stars/Duc-python/Codeman-OCP?style=flat-square&color=eab308" alt="GitHubスター"></a>
+  <a href="https://github.com/Duc-python/Codeman-OCP/graphs/contributors"><img src="https://img.shields.io/github/contributors/Duc-python/Codeman-OCP?style=flat-square&color=3b82f6" alt="コントリビューター"></a>
+  <a href="https://github.com/Duc-python/Codeman-OCP/commits/master"><img src="https://img.shields.io/github/commit-activity/t/Duc-python/Codeman-OCP?style=flat-square&color=1e3a5f" alt="総コミット数"></a>
 </p>
 
 <p align="center">
@@ -38,7 +32,7 @@
 1行で始められます(macOSとLinux、WindowsはWSL経由):
 
 ```bash
-curl -fsSL https://getcodeman.com/install | bash
+curl -fsSL https://raw.githubusercontent.com/Duc-python/Codeman-OCP/master/install.sh | bash
 ```
 
 ```bash
@@ -47,8 +41,6 @@ codeman web
 ```
 
 インストーラーはシステムを変更する前に毎回確認を求め、同じ1行を再実行するとその場で更新されます。詳細は[クイックスタート - インストール](#クイックスタート---インストール)をご覧ください。
-
-Macではターミナルを使わずに済みます。[Codeman.dmgをダウンロード](https://github.com/Ark0N/Codeman/releases/latest/download/Codeman.dmg)すると、アプリがCodemanをインストールするか、すでに実行中のものを開くか、別のマシン上のCodemanに接続します。詳しくは[Macの場合:Codemanアプリ](#macの場合codemanアプリ)をご覧ください。
 
 - **ひとつのダッシュボードで11のCLI** - セッションごとに[Claude Code、OpenCode、Codex、Antigravity、Gemini、Pi、Grok、DeepSeek、OMP、GitHub Copilot、jcode](#その他の機能)(さらに素のシェル)を、ローカル、[Docker内](#隔離されたdockerセッション)、または[SSH経由](#リモートsshセッション)で実行でき、その横に独自のダッシュボードを[Webタブ](#その他の機能)として開けます
 - **本当にスマホに優しい** - 即時ローカルエコー、QRログイン、スワイプナビゲーション、プッシュ通知を備えた[タッチ最適化ターミナル](#モバイル最適化されたweb-ui)
@@ -67,7 +59,7 @@ Macではターミナルを使わずに済みます。[Codeman.dmgをダウン�
 ## クイックスタート - インストール
 
 ```bash
-curl -fsSL https://getcodeman.com/install | bash
+curl -fsSL https://raw.githubusercontent.com/Duc-python/Codeman-OCP/master/install.sh | bash
 ```
 
 これにより、Node.js、tmux、ビルドツールチェーンが不足していればインストールされ(node-ptyはLinux向けのビルド済みバイナリを提供しないため、ソースからコンパイルされます)、Codemanが`~/.codeman/app`にクローンされてビルドされます。インストーラーはマシンにすでに何があるかを確認し、最大3つの質問をした後、残りの作業をすべて無人で行い、最後にURLとスマホ用のQRコードを表示します。知っておくと良い点がいくつかあります:
@@ -76,8 +68,8 @@ curl -fsSL https://getcodeman.com/install | bash
 - **アクセス方法は選択できます。** **Tailscale**(`tailscale serve`を前段に置いたループバックバインドで、本物の証明書付きの`https://<machine>.<tailnet>.ts.net`が得られ、tailnetがログインとなるためパスワード不要)、**ネットワーク上の任意のデバイス**(`0.0.0.0`、パスワード設定を強く推奨するプロンプトあり)、または**このマシンのみ**(`127.0.0.1`、最も安全)から選べます。ネットワークバインドでパスワードを省略するには明示的な確認が必要で、最後に目立つ警告が表示されます。ハイライトされるデフォルトはマシンの現状を反映しており(すでに接続済みならTailscale、再実行時は既存のバインド)、Enterだけで新しいソフトウェアが導入されることはありません。ノード上の`:443`を別のアプリがすでに使っている場合、Codemanはそれを置き換えずに`https://<machine>.<tailnet>.ts.net/codeman`配下か、別のポートで提供されます。手動で起動した素の`codeman web`は、引き続きデフォルトでループバックになります。
 - **名前は自由に選べます。** デフォルトでは、URLにはマシンの既存のtailnet名が使われます。2つ目の質問に「はい」と答えるとマシン名が`codeman-<hostname>`に変更されます(SSH用の名前も変わるため、デフォルトは「いいえ」です)。後から`install.sh name`で変更することもできます。
 - **再実行で更新。** 同じワンライナーで、完了済みのインストールをその場で更新できます。`~/.codeman/app`内のローカル変更はstashされ(破棄されることはありません)、実行中のサービスは再起動されて検証されます。初回インストールが中断された場合は、再実行すると代わりにフルセットアップが再開されます。`install.sh status`でURLとQRコードを再表示できます。`install.sh update`、`install.sh tailscale`、`install.sh uninstall`もあります。
-- **管理者権限は不要。** `sudo`のないアカウント、インストーラーが`sudo`権限を確認できないアカウント(`sudo`、`wheel`、`admin`グループに属さず、パスワードが必要なもの)、または管理者ではなく書き込み可能なHomebrewもないMacアカウントでは、インストーラーがnodejs.orgからNode.jsを、tmuxプロジェクト自身のビルドを`~/.codeman/runtime`にダウンロードし、それぞれSHA-256で検証します。また、動作するgitがない場合はソースをアーカイブとして取得します。`--no-admin`でこの方法を強制し、`CODEMAN_NO_ADMIN=0`で無効にできます。制限は2つあります。Linuxではmake、C++コンパイラー、python3があらかじめ必要で、tmuxのダウンロードにはmacOS 15以降が必要です。詳細は[wiki](https://github.com/Ark0N/Codeman/wiki/Installation#without-administrator-rights)をご覧ください。
-- **せっかちな人向けのフラグ。** `curl -fsSL https://getcodeman.com/install | bash -s -- --tailscale --service`で、質問にコマンドラインから回答できます(`--lan`、`--local`、`--run`、`--no-start`、`--name <n>`、`--port <n>`、`--yes`もあります)。**CI / ヘッドレス:** ターミナルが接続されていない場合、システムを変更するステップは黙って実行されず、手順を表示して中止します。自動化でそれらを承認するには`CODEMAN_NONINTERACTIVE=1`を設定してください。
+- **管理者権限は不要。** `sudo`のないアカウント、インストーラーが`sudo`権限を確認できないアカウント(`sudo`、`wheel`、`admin`グループに属さず、パスワードが必要なもの)、または管理者ではなく書き込み可能なHomebrewもないMacアカウントでは、インストーラーがnodejs.orgからNode.jsを、tmuxプロジェクト自身のビルドを`~/.codeman/runtime`にダウンロードし、それぞれSHA-256で検証します。また、動作するgitがない場合はソースをアーカイブとして取得します。`--no-admin`でこの方法を強制し、`CODEMAN_NO_ADMIN=0`で無効にできます。制限は2つあります。Linuxではmake、C++コンパイラー、python3があらかじめ必要で、tmuxのダウンロードにはmacOS 15以降が必要です。詳細は[wiki](https://github.com/Duc-python/Codeman-OCP/wiki/Installation#without-administrator-rights)をご覧ください。
+- **せっかちな人向けのフラグ。** `curl -fsSL https://raw.githubusercontent.com/Duc-python/Codeman-OCP/master/install.sh | bash -s -- --tailscale --service`で、質問にコマンドラインから回答できます(`--lan`、`--local`、`--run`、`--no-start`、`--name <n>`、`--port <n>`、`--yes`もあります)。**CI / ヘッドレス:** ターミナルが接続されていない場合、システムを変更するステップは黙って実行されず、手順を表示して中止します。自動化でそれらを承認するには`CODEMAN_NONINTERACTIVE=1`を設定してください。
 
 少なくとも1つのAIコーディングCLIがインストールされている必要があります — [Claude Code](https://docs.anthropic.com/en/docs/claude-code)、[OpenCode](https://opencode.ai)、[Codex](https://developers.openai.com/codex/cli)、[Antigravity](https://antigravity.google)、[Gemini CLI](https://github.com/google-gemini/gemini-cli)、[Pi](https://pi.dev)、[Grok Build](https://github.com/xai-org/grok-build)、[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)、[OMP](https://github.com/can1357/oh-my-pi)、[GitHub Copilot CLI](https://github.com/github/copilot-cli)、または[jcode](https://jcode.sh)(どの組み合わせでも動作します。Gemini CLIはGoogleのコンシューマー向け切り替え以降エンタープライズ専用となっており、Antigravityがその後継です)。インストーラーは11種類のうち存在するものを検出します。何も見つからない場合はメニューから任意のものをインストールするよう提案します(DeepSeekは除きます。そのnpmパッケージは実行可能なプロファイルのないランチャーしかインストールしないためです)。スキップして後で自分でインストールすることもできます。インストール後:
 
@@ -98,26 +90,11 @@ codeman web --multiuser              # named logins + per-user case spaces
 **Docker Composeが好みですか?** リポジトリをクローンして、スクリプトを1つ実行します(Linux、Compose v2プラグイン付きのDocker):
 
 ```bash
-git clone https://github.com/Ark0N/Codeman.git && cd Codeman
+git clone https://github.com/Duc-python/Codeman-OCP.git && cd Codeman-OCP
 bash docker/Start-Codeman.sh
 ```
 
 初回実行時には3つの質問(データフォルダー、ポート、パスワード。Enterで生成されたパスワードを含むデフォルト値を採用)があり、`docker/.env`を自動で書き出し、イメージをビルドし、Codemanが応答した時点でURLを表示して終わります。イメージにはClaude Code、Codex、Gemini CLI、OpenCodeがすでに含まれています。Codemanはコンテナ内で動作し、ホストのソケットを通じてDockerケースを兄弟コンテナとして起動します。更新するには、**App Settings → Updates**を使うか、素の`docker compose up`ではなく`git pull`してスクリプトを再実行してください。そうすることで、再ビルドされたイメージ、更新されたボリューム、エントリポイントが揃って反映されます。Unraid、Composeコマンドの直接実行、ストレージやネットワークのオプションについては[Dockerデプロイガイド](docker/README.md)をご覧ください。
-
-### Macの場合:Codemanアプリ
-
-**[Codeman.dmgをダウンロード](https://github.com/Ark0N/Codeman/releases/latest/download/Codeman.dmg)** · Apple SiliconとIntelに対応したユニバーサルアプリ · macOS 11.3以降
-
-Codemanを専用ウィンドウで開く小さなネイティブアプリです。CodemanのないMacでは、ターミナルも管理者パスワードも使わずにCodemanをインストールし、インストールの進捗をチェックリストで表示し、まだコーディングエージェントがなければそのインストールも提案します。すでにCodemanが動いているMacでは、サーバーを見つけて開くか、停止していれば起動します。**Another machine**では、Mac mini、ホームサーバー、またはtailnet上のCodemanに接続でき、パスワードはキーチェーンに保存されます。また、SSH経由でそちらにインストールを開始することもできます。天板のロゴが光るPROLED XDRディスプレイ搭載のMacBook Proでは、**View > Blink Apple Logo**でロゴがエージェントの状態を表示します。作業中はゆっくり明滅し、エージェントがあなたを待っているときは点滅し、許可が必要なときはフラッシュします。各状態には独自のスタイルを設定できます。自分でオンにするまではオフのままです。それ以外の時間にロゴを消したり、暗くしたり、エフェクトを付けたりするには[LogoLight](https://github.com/Ark0N/LogoLight)(`brew install --cask ark0n/tap/logolight`)があり、Codemanがロゴを点滅させている間は動作を控えます。このアプリはブラウザを同梱せず、macOS自身のWebKitをRustで包んだものなので、ダウンロードサイズは5MB未満です。
-
-`Codeman.dmg`を開き、Codemanをアプリケーションフォルダーにドラッグして、そこから開いてください。macOSがインターネットからダウンロードしたアプリを開くかどうかを一度だけ尋ねるので、**Open**をクリックします。
-
-- **アプリを終了してもCodemanは停止しません。** アプリからインストールした場合、Codemanはログイン時に起動するLaunchAgentとして動作するため、ウィンドウを閉じてもエージェントは動き続け、ブラウザやスマホからも従来どおりアクセスできます。
-- **CodemanのページにはSafari 16.4のWebKitが必要です。** アプリ自体はmacOS 11.3で起動しますが、Codeman本体にはmacOS 13.3以降、またはSafari 16.4以降をインストールしたmacOS 11か12が必要です。古いWebKitでは、アプリがその旨を表示し、接続しません。
-- **アプリからのインストールにはmacOS 15、またはインストール済みのtmuxが必要です。** tmuxはtmuxプロジェクト自身のビルドから取得され、これにはmacOS 15が必要です。tmuxのない古いMacでは、アプリは代わりにターミナルを提案し、そこでHomebrewがtmuxをインストールします(一度だけ管理者権限が必要です)。
-- **更新について。** アプリはまだ自動更新しません。新しい`Codeman.dmg`をダウンロードし、古いコピーの上にドラッグしてください。
-
-初回起動、既知の制限、自分でビルドする方法については、wikiの[Installation](https://github.com/Ark0N/Codeman/wiki/Installation#on-a-mac-the-codeman-app)と[packages/desktop/README.md](packages/desktop/README.md)をご覧ください。
 
 <details>
 <summary><strong>バックグラウンドで実行し続ける</strong></summary>
@@ -203,7 +180,7 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.codeman.web.plist
 <summary><strong>Windows(WSL)</strong></summary>
 
 ```powershell
-wsl bash -c "curl -fsSL https://getcodeman.com/install | bash"
+wsl bash -c "curl -fsSL https://raw.githubusercontent.com/Duc-python/Codeman-OCP/master/install.sh | bash"
 ```
 
 Codemanにはtmuxが必要なため、Windowsユーザーには[WSL](https://learn.microsoft.com/en-us/windows/wsl/install)が必要です。まだWSLがない場合は、管理者権限のPowerShellで`wsl --install`を実行して再起動し、Ubuntuを開いてから、WSL内でお好みのAIコーディングCLI([Claude Code](https://docs.anthropic.com/en/docs/claude-code)、[OpenCode](https://opencode.ai)、[Codex](https://developers.openai.com/codex/cli)、[Antigravity](https://antigravity.google)、[Gemini CLI](https://github.com/google-gemini/gemini-cli)、[Pi](https://pi.dev)、[Grok Build](https://github.com/xai-org/grok-build)、[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)、または[OMP](https://github.com/can1357/oh-my-pi))をインストールしてください。インストール後は、Windowsのブラウザから`http://localhost:3000`にアクセスできます。
@@ -794,7 +771,7 @@ codeman tui api-docs     # attach straight to the live session named api-docs
 
 ### エージェントスキル(ここから始めましょう)
 
-このセクションの内容はすべて**エージェントスキル**[`skills/codeman`](skills/codeman/SKILL.md)としても提供されています。形式はClaude Code、Codex、Gemini CLI、OpenCode、Grok、OMPをはじめ、ほとんどのエージェントCLIが読み込める`SKILL.md`形式です。一度インストールすれば、APIドキュメントをプロンプトに貼り付ける必要はもうありません。やりたいことを普通の英語で頼むだけで、Codemanセッション内にいるエージェントがレシピを読み込み、自らAPIを操作します。すべてのインストール方法、録画、エージェントが自発的に行うこと・行わないことを含む完全なガイドは[The Codeman Skill](https://github.com/Ark0N/Codeman/wiki/Codeman-Skill)をご覧ください。
+このセクションの内容はすべて**エージェントスキル**[`skills/codeman`](skills/codeman/SKILL.md)としても提供されています。形式はClaude Code、Codex、Gemini CLI、OpenCode、Grok、OMPをはじめ、ほとんどのエージェントCLIが読み込める`SKILL.md`形式です。一度インストールすれば、APIドキュメントをプロンプトに貼り付ける必要はもうありません。やりたいことを普通の英語で頼むだけで、Codemanセッション内にいるエージェントがレシピを読み込み、自らAPIを操作します。すべてのインストール方法、録画、エージェントが自発的に行うこと・行わないことを含む完全なガイドは[The Codeman Skill](https://github.com/Duc-python/Codeman-OCP/wiki/Codeman-Skill)をご覧ください。
 
 <p align="center">
   <a href="docs/images/codeman-skill-crt-20261010.png"><img src="docs/images/codeman-skill-crt-20261010.gif" alt="実際のcodemanスキルの実行例: Claude Codeに短いプロンプトを1つ入力すると、タイルグリッドが起動し、続いてローカルのqwenモデルで動くDeepSeek HarnessワーカーとClaude Codeワーカーが新しいタイルとして起動し、リーダーから両方へ系譜線が引かれる" width="900"></a>
@@ -806,8 +783,8 @@ codeman tui api-docs     # attach straight to the live session named api-docs
 
 | 方法           | コマンド                                                   | 範囲                                                                                       |
 | -------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| Skills CLI     | `npx skills add Ark0N/Codeman --skill codeman -g`          | グローバル。スキル対応のあらゆるエージェント向け([skills.sh](https://skills.sh))。piに導入する方法はこれです |
-| Claude Codeプラグイン | `/plugin marketplace add Ark0N/Codeman`の後に`/plugin install codeman@codeman` | グローバル。Claude Codeのプラグインマネージャー経由で、`/plugin update codeman`でリリースに追従します。これか`codeman skill install`のどちらか一方を選んでください。両方あるClaude Codeではスキルが2回表示されます(`codeman`と`codeman:codeman`)。 |
+| Skills CLI     | `npx skills add Duc-python/Codeman-OCP --skill codeman -g`          | グローバル。スキル対応のあらゆるエージェント向け([skills.sh](https://skills.sh))。piに導入する方法はこれです |
+| Claude Codeプラグイン | `/plugin marketplace add Duc-python/Codeman-OCP`の後に`/plugin install codeman@codeman` | グローバル。Claude Codeのプラグインマネージャー経由で、`/plugin update codeman`でリリースに追従します。これか`codeman skill install`のどちらか一方を選んでください。両方あるClaude Codeではスキルが2回表示されます(`codeman`と`codeman:codeman`)。 |
 | 同梱CLI        | `codeman skill install`                                    | グローバル(`~/.claude/skills/codeman`)。リポジトリをクローンしていないnpmインストール向け |
 | 同梱CLI        | `codeman skill install --case <name> [--mode <mode>]`      | 1つのケースのみ。`--mode codex`(または他の任意の実行モード)を指定すると、そのCLIがスキルを探す場所に書き込みます |
 | Web UI         | App Settings → Agents & CLIs → All agent CLIs → **Codeman Agent Skill** | セッション作成時に各ケースへ自動注入します。注入先はそのセッションのCLIが探す場所で、Claude Codeは`.claude/skills/`、Codex、Gemini CLI、OpenCode、Antigravity、Grok、DeepSeek、OMPは`.agents/skills/`です。piはプロジェクトスキルで信頼確認のプロンプトが出るため対象外です(`agentSkillEnabled`、SYNCED、1.50.0以降**デフォルトで有効**。プラグインも入っているClaude Codeではスキルが2回表示されますが、どちらも動作するので、重複が気になる場合は一方を削除してください) |
@@ -1262,7 +1239,7 @@ npm test                    # Run tests (same suite CI runs; browser/mobile/perf
 
 ## コミュニティ
 
-質問、セットアップのサポート、アイデアは[GitHub Discussions](https://github.com/Ark0N/Codeman/discussions)で扱っています。[Q&Aセクション](https://github.com/Ark0N/Codeman/discussions/categories/q-a)ではよくある質問(スマートフォンからのアクセス、夜間の実行、アップデート)に回答しており、ロードマップは[Ideas](https://github.com/Ark0N/Codeman/discussions/categories/ideas)で決定されます。バグは[issues](https://github.com/Ark0N/Codeman/issues)へ報告してください。報告には通常1日以内に返信があり、すべてのリリースで報告者とコントリビューターの名前がクレジットされます。コントリビュートしたいですか?[CONTRIBUTING.md](.github/CONTRIBUTING.md)に全体像がまとまっています。スキン、翻訳、ドキュメントは最初のPRに最適で、大きな機能はDiscussionから始まります。そして自慢の環境があれば、[Show and tell](https://github.com/Ark0N/Codeman/discussions/300)に投稿してください。
+質問、セットアップのサポート、アイデアは[GitHub Discussions](https://github.com/Duc-python/Codeman-OCP/discussions)で扱っています。[Q&Aセクション](https://github.com/Duc-python/Codeman-OCP/discussions/categories/q-a)ではよくある質問(スマートフォンからのアクセス、夜間の実行、アップデート)に回答しており、ロードマップは[Ideas](https://github.com/Duc-python/Codeman-OCP/discussions/categories/ideas)で決定されます。バグは[issues](https://github.com/Duc-python/Codeman-OCP/issues)へ報告してください。報告には通常1日以内に返信があり、すべてのリリースで報告者とコントリビューターの名前がクレジットされます。コントリビュートしたいですか?[CONTRIBUTING.md](.github/CONTRIBUTING.md)に全体像がまとまっています。スキン、翻訳、ドキュメントは最初のPRに最適で、大きな機能はDiscussionから始まります。そして自慢の環境があれば、[Show and tell](https://github.com/Duc-python/Codeman-OCP/discussions/300)に投稿してください。
 
 ---
 
@@ -1318,6 +1295,6 @@ MIT — [LICENSE](LICENSE)を参照してください
 </p>
 
 <p align="center">
-  Codemanで時間を節約できたなら、<a href="https://github.com/Ark0N/Codeman/stargazers">スター</a>をいただけると他の人が見つけやすくなります。<br>
-  バグ報告や機能のアイデアは<a href="https://github.com/Ark0N/Codeman/issues">Issues</a>で歓迎しています。
+  Codemanで時間を節約できたなら、<a href="https://github.com/Duc-python/Codeman-OCP/stargazers">スター</a>をいただけると他の人が見つけやすくなります。<br>
+  バグ報告や機能のアイデアは<a href="https://github.com/Duc-python/Codeman-OCP/issues">Issues</a>で歓迎しています。
 </p>

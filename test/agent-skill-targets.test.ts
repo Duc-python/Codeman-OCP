@@ -178,7 +178,9 @@ describe('codeman skill install|uninstall follow the registry', () => {
 
   it('--mode codex installs per case into .agents/skills, and points a user-level install at npx skills', () => {
     expect(resolveSkillInstallDir({ mode: 'codex', case: 'x' })).toEqual({ skillDir: AGENTS_DIR });
-    expect(resolveSkillInstallDir({ mode: 'codex' }).error).toContain('npx skills add Ark0N/Codeman --skill codeman -g');
+    expect(resolveSkillInstallDir({ mode: 'codex' }).error).toContain(
+      'npx skills add Duc-python/Codeman-OCP --skill codeman -g'
+    );
   });
 
   it('refuses a mode without a skill and an unknown mode', () => {

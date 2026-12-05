@@ -4,7 +4,7 @@
 #
 # A new install is two commands, from a fresh clone:
 #
-#   git clone https://github.com/Ark0N/Codeman.git && cd Codeman
+#   git clone https://github.com/Duc-python/Codeman-OCP.git && cd Codeman-OCP
 #   bash docker/Start-Codeman.sh
 #
 # With no docker/.env yet, this asks three questions (data folder, port,

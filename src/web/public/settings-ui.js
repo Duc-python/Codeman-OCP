@@ -417,7 +417,7 @@ Object.assign(CodemanApp.prototype, {
       const shown = notes.highlights.slice(0, 3).join(' · ');
       const more = notes.highlights.length > 3 ? ` (+${notes.highlights.length - 3} more)` : '';
       const text = `Codeman updated to v${runningVersion}: ${shown}${more}`;
-      const releaseUrl = `https://github.com/Ark0N/Codeman/releases/tag/codeman%40${runningVersion}`;
+      const releaseUrl = `https://github.com/Duc-python/Codeman-OCP/releases/tag/codeman%40${runningVersion}`;
       if (plan.updateNotices.length) {
         this.showUpdateNotice({
           text,
@@ -1976,7 +1976,7 @@ Object.assign(CodemanApp.prototype, {
         data.supervisor === 'docker-compose'
           ? 'Update from the Docker host with <code>docker/Start-Codeman.sh</code>.'
           : data.installKind === 'archive'
-            ? 'It was installed without git. Re-run the installer to update: <code>curl -fsSL https://getcodeman.com/install | bash</code>'
+            ? 'It was installed without git. Re-run the installer to update: <code>curl -fsSL https://raw.githubusercontent.com/Duc-python/Codeman-OCP/master/install.sh | bash</code>'
             : 'Update with <code>npm i -g aicodeman@latest</code>.';
       this._setUpdateResult(`This install can't update itself (${escapeHtml(data.installKind)}). ${hint}`);
       return;
