@@ -25,7 +25,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, appendFileSync } from 'node:fs';
 import { Session as InspectorSession } from 'node:inspector';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 
@@ -48,6 +48,10 @@ const JSON_FILE = option('--out', '');
 const PROFILE_CASE = option('--profile', '');
 const PROFILE_OUT = option('--profile-out', join('/tmp', 'codeman-hotspots.cpuprofile'));
 const CLIENTS = Number.parseInt(option('--clients', '8'), 10);
+// Optional real corpus for files-search. The default is a hermetic temp tree;
+// pointing this at a checkout measures the same walk on real directories.
+const FILES_ROOT = option('--files-root', '');
+const FILES_QUERY = option('--files-query', 'needle');
 
 if (!Number.isFinite(RUNS) || RUNS < 3) throw new Error('--runs must be >= 3');
 
@@ -56,6 +60,7 @@ if (!Number.isFinite(RUNS) || RUNS < 3) throw new Error('--runs must be >= 3');
 const BENCH_ROOT = mkdtempSync(join(tmpdir(), 'codeman-hotspots-'));
 const HOME = join(BENCH_ROOT, 'home');
 const WORKSPACE = join(BENCH_ROOT, 'workspace');
+const SEARCH_ROOT = FILES_ROOT ? resolve(FILES_ROOT) : WORKSPACE;
 const CLAUDE_DIR = join(HOME, '.claude');
 process.env.HOME = HOME;
 process.env.CLAUDE_CONFIG_DIR = CLAUDE_DIR;
@@ -72,12 +77,14 @@ mkdirSync(join(CLAUDE_DIR, 'projects', 'bench-project'), { recursive: true });
 function makeWorkspace() {
   // 120 folders x 20 files = 2,400 entries, three match names. Enough for the
   // search walk to do real readdir/stat work without taking minutes to create.
-  for (let folder = 0; folder < 120; folder++) {
-    const dir = join(WORKSPACE, `module-${folder}`, folder % 4 === 0 ? 'nested' : 'src');
-    mkdirSync(dir, { recursive: true });
-    for (let file = 0; file < 20; file++) {
-      const name = file === 7 && folder % 20 === 0 ? `needle-${folder}-${file}.ts` : `file-${file}.ts`;
-      writeFileSync(join(dir, name), `export const value${file} = ${folder};\n`);
+  if (!FILES_ROOT) {
+    for (let folder = 0; folder < 120; folder++) {
+      const dir = join(WORKSPACE, `module-${folder}`, folder % 4 === 0 ? 'nested' : 'src');
+      mkdirSync(dir, { recursive: true });
+      for (let file = 0; file < 20; file++) {
+        const name = file === 7 && folder % 20 === 0 ? `needle-${folder}-${file}.ts` : `file-${file}.ts`;
+        writeFileSync(join(dir, name), `export const value${file} = ${folder};\n`);
+      }
     }
   }
   // Make the transcript session's workingDir exist.
@@ -162,7 +169,7 @@ async function main() {
     const id = index === 0 ? transcriptSessionId : `bench-session-${String(index).padStart(2, '0')}`;
     const session = new Session({
       id,
-      workingDir: index === 0 ? join(WORKSPACE, 'transcript-session') : WORKSPACE,
+      workingDir: index === 0 ? join(WORKSPACE, 'transcript-session') : index === 1 ? SEARCH_ROOT : WORKSPACE,
       mode: 'claude',
       name: `bench-${index}`,
       envOverrides: index === 0 ? { CLAUDE_CONFIG_DIR: CLAUDE_DIR } : undefined,
@@ -271,7 +278,7 @@ async function main() {
 
   // ── files-search ──────────────────────────────────────────────────────────
   await measure('files-search', async () =>
-    get(`/api/sessions/bench-session-01/files?q=needle&depth=10&showHidden=false`)
+    get(`/api/sessions/bench-session-01/files?q=${encodeURIComponent(FILES_QUERY)}&depth=10&showHidden=false`)
   );
 
   // ── inbox-read ────────────────────────────────────────────────────────────
@@ -401,7 +408,7 @@ async function main() {
   const payload = {
     env: { node: process.version, platform: process.platform, arch: process.arch, runs: RUNS, clients: CLIENTS },
     transcript: { lines: transcript.lines, bytes: readFileSync(transcript.path).length },
-    workspace: { entries: 2400, query: 'needle' },
+    workspace: { root: SEARCH_ROOT, synthetic: !FILES_ROOT, query: FILES_QUERY },
     results,
   };
   if (JSON_FILE) writeFileSync(JSON_FILE, JSON.stringify(payload, null, 2));
