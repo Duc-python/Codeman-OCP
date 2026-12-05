@@ -307,7 +307,7 @@ export function buildToolDefinitions(modes: readonly string[]): ToolDefinition[]
             type: 'string',
             minLength: 1,
             description:
-              'Optional one-line prompt sent after the brief is stored. Defaults to asking the worker to read its inbox and execute, then report to the caller.',
+              'Optional one-line prompt sent after the brief is stored. Defaults to asking the worker to read its inbox and execute, then report to the calling session (or finish with its result when this server is not inside one).',
           },
           post_only: {
             type: 'boolean',
@@ -907,10 +907,12 @@ export function createToolRunner(deps: ToolRunnerDeps) {
           `brief is ${briefBytes} bytes; the inbox accepts at most ${MAX_MESSAGE_BYTES} — trim it or post a path to it`
         );
       }
-      const reporter = config.selfId ? config.selfId.slice(0, 8) : 'the lead';
+      const reporter = config.selfId ? config.selfId.slice(0, 8) : undefined;
       const prompt =
         readString(args, 'prompt') ??
-        `Read your inbox (codeman agent inbox) and execute the assignment now; when done, post a report to ${reporter}.`;
+        (reporter
+          ? `Read your inbox (codeman agent inbox) and execute the assignment now; when done, run: codeman agent report --to ${reporter} "<what you did>".`
+          : 'Read your inbox (codeman agent inbox) and execute the assignment now; put your final result in your final message.');
       const refusal = inputRefusal(prompt);
       if (refusal) throw new ToolError(`the assignment prompt ${refusal.replace(/^refusing: /, '')}`);
       const postOnly = readBool(args, 'post_only', false);
@@ -938,7 +940,10 @@ export function createToolRunner(deps: ToolRunnerDeps) {
           continue;
         }
         try {
-          guardControl(row, 'assign');
+          // Storing a brief is a post, not control: post_only must reach a session this
+          // server may not prompt (post_message without wake already does). The guard
+          // exists for the turn the default path starts.
+          if (!postOnly) guardControl(row, 'assign');
         } catch (err) {
           if (signal?.aborted || !(err instanceof ToolError)) throw err;
           assigned.push({ session_id: row.id, posted: false, sent: false, error: err.message });

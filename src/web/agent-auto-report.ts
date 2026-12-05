@@ -26,6 +26,10 @@
  * - an empty response is never reported;
  * - the same response is never reported twice (SHA-256), across idle transitions and
  *   across a failed post: a failed post is logged once and not retried for that text.
+ * - the idle listener runs this before the keep-warm and inbox-wake triggers, so the
+ *   finished turn's response is read before either can start the next turn; an idle
+ *   event that arrives during an evaluation is evaluated once more after it, not
+ *   dropped (it may be a new turn that ended while the first read was awaiting).
  *
  * The decision is pure and the orchestration is this small service, so both are
  * unit-testable without a PTY.
@@ -35,6 +39,7 @@
  */
 
 import { createHash } from 'node:crypto';
+import { getErrorMessage } from '../types.js';
 
 /** Bytes of the last response that go into the report (the header is extra). */
 export const AUTO_REPORT_MAX_RESPONSE_BYTES = 4 * 1024;
@@ -154,6 +159,12 @@ export class AutoReportService {
   private readonly lastReported = new Map<string, string>();
   /** Sessions with a report being evaluated, so two racing idle events cannot both post. */
   private readonly inFlight = new Set<string>();
+  /**
+   * Sessions whose idle event arrived while an evaluation was in flight. One follow-up
+   * evaluation runs after it: the event may be a new turn (the old turn started and
+   * ended during an await), and dropping it outright would lose that turn's report.
+   */
+  private readonly rerun = new Set<string>();
 
   constructor(private readonly ports: AutoReportPorts) {}
 
@@ -164,13 +175,22 @@ export class AutoReportService {
    */
   async maybeReport(sessionId: string): Promise<boolean> {
     // A second idle event while the first is still reading the transcript must not
-    // read the same response and post it twice; the next real idle event re-evaluates.
-    if (this.inFlight.has(sessionId)) return false;
+    // read the same response and post it twice; evaluate once more when the first
+    // finishes instead of dropping the event (a new turn may have ended meanwhile).
+    if (this.inFlight.has(sessionId)) {
+      this.rerun.add(sessionId);
+      return false;
+    }
     this.inFlight.add(sessionId);
     try {
       return await this.evaluateReport(sessionId);
     } finally {
       this.inFlight.delete(sessionId);
+      if (this.rerun.delete(sessionId)) {
+        void this.maybeReport(sessionId).catch((err) => {
+          this.ports.log?.(`[AutoReport] ${sessionId.slice(0, 8)}: ${getErrorMessage(err)}`);
+        });
+      }
     }
   }
 
@@ -246,6 +266,7 @@ export class AutoReportService {
   /** A deleted/cleaned-up session leaves no reported-response state behind. */
   forget(sessionId: string): void {
     this.lastReported.delete(sessionId);
+    this.rerun.delete(sessionId);
   }
 
   /** Test hook: the last reported response hash for one session. */
@@ -257,5 +278,6 @@ export class AutoReportService {
   resetForTests(): void {
     this.lastReported.clear();
     this.inFlight.clear();
+    this.rerun.clear();
   }
 }

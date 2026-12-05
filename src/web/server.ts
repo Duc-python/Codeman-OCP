@@ -621,11 +621,12 @@ export class WebServer extends EventEmitter {
     },
     log: (message) => console.warn(message),
   });
-  /** Public entry for the idle listener; fire-and-forget so a transcript read never blocks the event. */
-  autoReportForSession(session: Session): void {
-    void this.autoReport
-      .maybeReport(session.id)
-      .catch((err) => console.warn(`[AutoReport] ${session.id.slice(0, 8)}: ${getErrorMessage(err)}`));
+  /** Public entry for the idle listener; the promise lets it read the finished turn before any next-turn trigger. */
+  autoReportForSession(session: Session): Promise<void> {
+    return this.autoReport.maybeReport(session.id).then(
+      () => {},
+      (err) => console.warn(`[AutoReport] ${session.id.slice(0, 8)}: ${getErrorMessage(err)}`)
+    );
   }
   private sse: SseStreamManager;
   private store = getStore();

@@ -221,6 +221,36 @@ describe('AutoReportService', () => {
     expect(h.wakes).toEqual([PARENT]);
   });
 
+  it('re-evaluates an idle event that arrived while a report was in flight', async () => {
+    let releaseFirst!: () => void;
+    let releaseSecond!: () => void;
+    let calls = 0;
+    const setting = vi.fn(
+      () =>
+        new Promise<boolean | undefined>((resolve) => {
+          calls += 1;
+          if (calls === 1) releaseFirst = () => resolve(true);
+          else releaseSecond = () => resolve(true);
+        })
+    );
+    const h = harness({ setting });
+
+    const first = h.service.maybeReport(CHILD);
+    await Promise.resolve(); // let the first evaluation reach the settings read
+    h.setIdle(false);
+    await expect(h.service.maybeReport(CHILD)).resolves.toBe(false);
+    releaseFirst();
+    await expect(first).resolves.toBe(false);
+
+    // The dropped idle event belonged to a second turn; the follow-up must see it.
+    h.setIdle(true);
+    h.setResponse('the second turn');
+    await vi.waitFor(() => expect(releaseSecond).toBeTypeOf('function'));
+    releaseSecond();
+    await vi.waitFor(() => expect(h.posts).toHaveLength(1));
+    expect(h.posts[0]?.text).toContain('the second turn');
+  });
+
   it('never reports the same response twice, and reports a later turn once', async () => {
     const h = harness();
     await expect(h.service.maybeReport(CHILD)).resolves.toBe(true);

@@ -103,6 +103,23 @@ describe('AgentInbox', () => {
       post('from the user', null);
       expect(inbox.latestUnreadFrom(RX)).toBeNull();
     });
+
+    it('looks past a newer self-post to older mail from someone else', () => {
+      post('from lead', 'lead');
+      post('from me', RX);
+      expect(inbox.latestUnreadFrom(RX)).toBe('lead');
+    });
+
+    it('still returns the receiver id when every unseen message is its own', () => {
+      post('from me', RX);
+      expect(inbox.latestUnreadFrom(RX)).toBe(RX);
+    });
+
+    it('does not let a newer self-post hide a user message', () => {
+      post('from the user', null);
+      post('from me', RX);
+      expect(inbox.latestUnreadFrom(RX)).toBeNull();
+    });
   });
 
   describe('caps refuse, never drop the oldest', () => {

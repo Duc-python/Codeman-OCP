@@ -420,7 +420,8 @@ describe('Session interactive idle detection', () => {
 /**
  * `Session.hasCompletedTurn` is the gate auto-report v2 uses to tell a finished turn from
  * the launch "pane ready" idle. It may become true only in `_concludeIdle(turnEnded: true)`,
- * and it never goes back to false in a running session.
+ * and a later idle re-check of the same pane leaves it true. Replacing the pane starts
+ * the new one at false.
  */
 describe('Session.hasCompletedTurn', () => {
   afterEach(() => {
@@ -462,6 +463,27 @@ describe('Session.hasCompletedTurn', () => {
     // A later idle re-check does not clear the flag.
     vi.advanceTimersByTime(60_000);
     expect(session.hasCompletedTurn).toBe(true);
+  });
+
+  it('returns to false when a new pane replaces the finished one', () => {
+    vi.useFakeTimers();
+    const session = new Session({ workingDir: '/tmp', mode: 'claude' });
+    for (let i = 0; i < 5; i++) {
+      feed(session, COMPOSER_REPAINT);
+      vi.advanceTimersByTime(1000);
+    }
+    vi.advanceTimersByTime(60_000);
+    expect(session.hasCompletedTurn).toBe(true);
+
+    // startInteractive()/runPrompt()/startShell() call this before the new pane.
+    const internals = session as unknown as {
+      _resetBuffers(): void;
+      _armPaneSettle(isRestored: boolean): void;
+    };
+    internals._resetBuffers();
+    internals._armPaneSettle(false);
+    vi.advanceTimersByTime(3000);
+    expect(session.hasCompletedTurn).toBe(false);
   });
 });
 

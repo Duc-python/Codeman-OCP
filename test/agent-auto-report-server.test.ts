@@ -141,6 +141,46 @@ describe('auto-report on the idle transition', () => {
     expect(report).toHaveBeenCalledWith(session);
   });
 
+  it('reads the finished turn before the keep-warm or inbox wake can start the next one', async () => {
+    let release!: () => void;
+    const report = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        })
+    );
+    const keepWarm = vi.fn();
+    const wake = vi.fn();
+    const session = {
+      id: CHILD,
+      keepAliveTurnActive: false,
+      inputTokens: 0,
+      outputTokens: 0,
+    };
+    const refs = createSessionListeners(
+      session as never,
+      {
+        broadcast: () => {},
+        batchTerminalData: () => {},
+        broadcastSessionStateDebounced: () => {},
+        sendPushNotifications: () => {},
+        getRunSummaryTracker: () => undefined,
+        keepWarmSchedule: keepWarm,
+        autoReport: report,
+        inboxWake: wake,
+      } as never
+    );
+
+    refs.idle();
+    expect(report).toHaveBeenCalledTimes(1);
+    expect(keepWarm).not.toHaveBeenCalled();
+    expect(wake).not.toHaveBeenCalled();
+
+    release();
+    await vi.waitFor(() => expect(keepWarm).toHaveBeenCalledTimes(1));
+    expect(wake).toHaveBeenCalledTimes(1);
+  });
+
   it('is a hard no-op for a session without a parent', async () => {
     const userSession = fakeSession({ id: CHILD, name: 'my-own-session' });
     const { server, readSettings, lastResponseFor } = serverWith([userSession]);
