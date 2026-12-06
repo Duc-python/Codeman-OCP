@@ -19,12 +19,16 @@ const A = 'aaaaaaaa-1111-4111-8111-111111111111';
 const B = 'bbbbbbbb-2222-4222-8222-222222222222';
 const C = 'cccccccc-3333-4333-8333-333333333333';
 const GONE = 'dddddddd-4444-4444-8444-444444444444';
+const TASK = 'tsk_0123456789abcdef';
+const TASK2 = 'tsk_fedcba9876543210';
 
 let currentUser: AuthUser | undefined;
 
 interface Harness {
   app: FastifyInstance;
   ctx: MockRouteContext;
+  tasks: Map<string, { id: string; owner?: string }>;
+  changes: Array<Record<string, unknown>>;
 }
 
 async function createHarness(): Promise<Harness> {
@@ -40,8 +44,13 @@ async function createHarness(): Promise<Harness> {
   ctx.mirrorReportToRooms = (fromSessionId: string, text: string) => {
     ctx.rooms.mirrorReport(fromSessionId, text);
   };
+  const tasks = new Map<string, { id: string; owner?: string }>();
+  const changes: Array<Record<string, unknown>> = [];
   registerInboxRoutes(app, ctx as never);
-  registerRoomRoutes(app, ctx as never);
+  registerRoomRoutes(app, ctx as never, {
+    tasks: { get: (id: string) => tasks.get(id) ?? null },
+    onRoomChanged: (change) => changes.push(change),
+  });
   app.addHook('preSerialization', (req, reply, payload: unknown, done) => {
     const p = payload as { success?: unknown; errorCode?: unknown } | null;
     if (p && p.success === false && reply.statusCode === 200 && typeof p.errorCode === 'string') {
@@ -51,7 +60,7 @@ async function createHarness(): Promise<Harness> {
   });
   installRouteErrorHandler(app);
   await app.ready();
-  return { app, ctx };
+  return { app, ctx, tasks, changes };
 }
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -61,6 +70,8 @@ describe('room routes', () => {
   let h: Harness;
 
   const create = (payload: Record<string, unknown>) => h.app.inject({ method: 'POST', url: '/api/rooms', payload });
+  const patch = (id: string, payload: Record<string, unknown>) =>
+    h.app.inject({ method: 'PATCH', url: `/api/rooms/${id}`, payload });
   const list = () => h.app.inject({ method: 'GET', url: '/api/rooms' });
   const get = (id: string) => h.app.inject({ method: 'GET', url: `/api/rooms/${id}` });
   const post = (id: string, payload: Record<string, unknown>, caller?: string) =>
@@ -115,6 +126,7 @@ describe('room routes', () => {
     const one = data<{ id: string; messages: Array<{ kind: string }> }>(await get(room.id));
     expect(one.id).toBe(room.id);
     expect(one.messages[0].kind).toBe('status');
+    expect(h.changes.at(-1)).toEqual({ roomId: room.id, at: expect.any(Number) });
   });
 
   it('refuses an empty name and an unknown member', async () => {
@@ -122,6 +134,48 @@ describe('room routes', () => {
     const res = await create({ name: 'Bad', memberSessionIds: ['nope'] });
     expect(res.statusCode).toBe(400);
     expect(JSON.parse(res.body).error).toMatch(/Invalid room member/);
+  });
+
+  it('links, replaces and clears a task on PATCH', async () => {
+    h.tasks.set(TASK, { id: TASK });
+    h.tasks.set(TASK2, { id: TASK2 });
+    const id = await newRoom();
+
+    const linked = await patch(id, { taskId: TASK });
+    expect(linked.statusCode).toBe(200);
+    expect(data<{ taskId: string }>(linked).taskId).toBe(TASK);
+    expect(h.ctx.rooms.get(id)?.taskId).toBe(TASK);
+    expect(h.changes.at(-1)).toEqual({ roomId: id, at: expect.any(Number) });
+    expect(JSON.stringify(h.changes.at(-1))).not.toContain(TASK);
+
+    const relinked = await patch(id, { taskId: TASK2 });
+    expect(relinked.statusCode).toBe(200);
+    expect(data<{ taskId: string }>(relinked).taskId).toBe(TASK2);
+
+    const cleared = await patch(id, { taskId: null });
+    expect(cleared.statusCode).toBe(200);
+    expect(data<{ taskId?: string }>(cleared).taskId).toBeUndefined();
+    expect(h.ctx.rooms.get(id)?.taskId).toBeUndefined();
+
+    // An omitted taskId is a no-op, not a clear.
+    expect(data<{ taskId?: string }>(await patch(id, {})).taskId).toBeUndefined();
+  });
+
+  it('refuses an unknown or inaccessible task and an over-long id', async () => {
+    const id = await newRoom();
+    expect((await patch(id, { taskId: 'tsk_deadbeefdeadbeef' })).statusCode).toBe(404);
+    expect((await patch(id, { taskId: 'x'.repeat(101) })).statusCode).toBe(400);
+
+    process.env.CODEMAN_MULTIUSER = '1';
+    for (const session of [A, B, C]) (h.ctx.sessions.get(session) as unknown as { owner: string }).owner = 'joe';
+    currentUser = { username: 'joe', role: 'user' };
+    const joesRoom = data<{ id: string }>(await create({ name: 'Joes room', memberSessionIds: [A] })).id;
+    h.tasks.set(TASK, { id: TASK, owner: 'sam' });
+    expect((await patch(joesRoom, { taskId: TASK })).statusCode).toBe(404);
+    expect(h.ctx.rooms.get(joesRoom)?.taskId).toBeUndefined();
+
+    currentUser = { username: 'sam', role: 'user' };
+    expect((await patch(joesRoom, { taskId: TASK })).statusCode).toBe(404);
   });
 
   it('posts as a human and as a member, and refuses a non-member session', async () => {
@@ -133,6 +187,13 @@ describe('room routes', () => {
     const member = await post(id, { text: 'worker result', kind: 'result' }, A);
     expect(member.statusCode).toBe(200);
     expect(data(member).message).toMatchObject({ from: A, kind: 'result' });
+    expect(h.changes.at(-1)).toMatchObject({
+      roomId: id,
+      messageId: data(member).message.id,
+      from: A,
+      kind: 'result',
+    });
+    expect(JSON.stringify(h.changes.at(-1))).not.toContain('worker result');
 
     const outsider = await post(id, { text: 'nope' }, C);
     expect(outsider.statusCode).toBe(403);
@@ -200,6 +261,8 @@ describe('room routes', () => {
       kind: 'request',
       text: 'Assignment to 2 member(s): run the targeted test',
     });
+    expect(h.changes.at(-1)).toMatchObject({ roomId: id, from: 'human:admin', kind: 'request' });
+    expect(JSON.stringify(h.changes.at(-1))).not.toContain('run the targeted test');
   });
 
   it('assigns to one member and refuses self, both modes and a non-member target', async () => {

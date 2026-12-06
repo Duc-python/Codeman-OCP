@@ -5,7 +5,7 @@
  * and referenced by the frontend (`SSE_EVENTS` in `constants.js`).
  * Both files MUST be kept in sync.
  *
- * 166 event constants organized by category:
+ * 170 event constants organized by category:
  * - **Core** (1): init
  * - **Transport** (1): sse:heartbeat
  * - **Session lifecycle** (25): created, updated, deleted, terminal, idle, working, ...
@@ -14,6 +14,7 @@
  * - **Session: Plan** (4): planTaskUpdate, planCheckpoint, planRollback, planTaskAdded
  * - **Tasks** (4): created, completed, failed, updated
  * - **Workspace tasks** (1): changed (a first-class Task was created/edited/started/stopped/archived)
+ * - **Control Room** (1): changed (a room was created, posted to, assigned or linked to a task)
  * - **Mux** (4): created, killed, died, statsUpdated
  * - **Remote auto-reconnect / wake** (5): sessionDropped, sessionReconnected, reconnectExhausted, hostWaking, hostWakeFailed
  * - **Respawn** (24): stateChanged, cycleStarted/Completed, step*, aiCheck*, planCheck*, timer*, log, ...
@@ -178,6 +179,15 @@ export const TaskUpdated = 'task:updated' as const;
 
 /** A first-class workspace Task was created, edited, started, stopped or archived. */
 export const WorkspaceTaskChanged = 'workspaceTask:changed' as const;
+
+// ─── Control Room ────────────────────────────────────────────────────────────
+
+/**
+ * A room was created, received a message, assigned a brief, or linked/unlinked
+ * a task. Payload: `{ roomId, messageId?, from?, kind?, at? }` — never message
+ * text. Clients re-fetch under their own ACL (the SSE bus is not owner-scoped).
+ */
+export const RoomChanged = 'room:changed' as const;
 
 // ─── Mux (tmux) ──────────────────────────────────────────────────────────────
 
@@ -586,6 +596,9 @@ export const SseEvent = {
   TaskFailed,
   TaskUpdated,
   WorkspaceTaskChanged,
+
+  // Control Room
+  RoomChanged,
 
   // Mux
   MuxCreated,

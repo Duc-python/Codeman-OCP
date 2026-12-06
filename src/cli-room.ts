@@ -1,6 +1,6 @@
 /**
  * @fileoverview `codeman room …` — the Control Room verbs a human or an agent
- * calls from a shell: `post`, `read`, `wait`.
+ * calls from a shell: `post`, `read`, `wait`, `link`, `unlink`.
  *
  * Like `codeman agent`, this is a thin HTTP client; the room store and its
  * persistence live on the server, so nothing here reads `rooms.json` directly.
@@ -28,6 +28,7 @@ import {
   terminalSafeText,
   type AgentContext,
   type AgentDeps,
+  type RequestOptions,
 } from './cli-agent.js';
 import { ROOM_MESSAGE_KINDS, ROOM_ID_PREFIX_LENGTH, type RoomMessageKind } from './rooms.js';
 import { GLYPH, palette } from './cli-style.js';
@@ -50,6 +51,13 @@ interface RoomMessageRow {
   text: string;
   createdAt: number;
 }
+
+/**
+ * `RequestOptions['method']` is GET/POST/DELETE; PATCH is a room-link-only verb
+ * and `httpRequest` passes any method through. Widening the shared union would
+ * touch the agent CLI for one route, so the cast stays local to this client.
+ */
+const PATCH_METHOD = 'PATCH' as unknown as RequestOptions['method'];
 
 /**
  * Resolve the API context for room verbs. Inside a session the inherited env is
@@ -250,6 +258,64 @@ export async function roomWait(deps: AgentDeps, options: RoomWaitOptions): Promi
     deps.io.err(palette.muted(`(${why})`));
   }
   return 1;
+}
+
+export interface RoomLinkOptions {
+  room: string;
+  taskId: string;
+}
+
+/**
+ * `room link` — bind the room to a workspace Task. The server validates that the
+ * task exists and belongs to a user who can see the room; the CLI never reads
+ * the task store. Re-linking replaces the previous task.
+ */
+export async function roomLink(deps: AgentDeps, options: RoomLinkOptions): Promise<number> {
+  const taskId = options.taskId.trim();
+  if (!taskId) return fail(deps, 'refusing: empty task id', EXIT.refused);
+  const resolved = await resolveRoomId(deps, options.room);
+  if ('error' in resolved) return fail(deps, resolved.error, resolved.code);
+  const res = await deps.request(deps.ctx, {
+    method: PATCH_METHOD,
+    path: `/api/v1/rooms/${encodeURIComponent(resolved.id)}`,
+    body: { taskId },
+  });
+  if (!res.json?.success) return fail(deps, describeFailure(res));
+  const data = res.json.data as { id?: string; name?: string; taskId?: string } | undefined;
+  if (deps.json) {
+    emitJson(deps, data ?? {});
+  } else {
+    deps.io.out(
+      palette.ok(
+        `${GLYPH.ok} linked ${data?.name ?? resolved.room?.name ?? resolved.id.slice(0, 8)} to task ${data?.taskId ?? taskId}`
+      )
+    );
+  }
+  return 0;
+}
+
+/**
+ * `room unlink` — clear the room's task link. Idempotent: clearing an unlinked
+ * room is a successful no-op.
+ */
+export async function roomUnlink(deps: AgentDeps, options: { room: string }): Promise<number> {
+  const resolved = await resolveRoomId(deps, options.room);
+  if ('error' in resolved) return fail(deps, resolved.error, resolved.code);
+  const res = await deps.request(deps.ctx, {
+    method: PATCH_METHOD,
+    path: `/api/v1/rooms/${encodeURIComponent(resolved.id)}`,
+    body: { taskId: null },
+  });
+  if (!res.json?.success) return fail(deps, describeFailure(res));
+  const data = res.json.data as { id?: string; name?: string; taskId?: string } | undefined;
+  if (deps.json) {
+    emitJson(deps, data ?? {});
+  } else {
+    deps.io.out(
+      palette.ok(`${GLYPH.ok} unlinked ${data?.name ?? resolved.room?.name ?? resolved.id.slice(0, 8)} from its task`)
+    );
+  }
+  return 0;
 }
 
 function age(createdAt: number, now: number): string {

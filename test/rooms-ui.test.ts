@@ -71,6 +71,7 @@ function loadRoomsUi() {
       (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch] as string
     );
   const CodemanApp = function CodemanApp() {};
+  const intervals: Array<{ fn: () => void; ms: number; cleared: boolean }> = [];
   const context = vm.createContext({
     console,
     CodemanApp,
@@ -80,24 +81,35 @@ function loadRoomsUi() {
     navigator: {},
     localStorage: { getItem: () => null, setItem: () => undefined },
     encodeURIComponent,
-    setInterval: () => 1,
-    clearInterval: () => undefined,
+    setInterval: (fn: () => void, ms: number) => {
+      intervals.push({ fn, ms, cleared: false });
+      return intervals.length;
+    },
+    clearInterval: (id: number) => {
+      const timer = intervals[id - 1];
+      if (timer) timer.cleared = true;
+    },
   });
   vm.runInContext(source, context);
   const app = Object.create((CodemanApp as unknown as { prototype: object }).prototype) as {
     rooms: unknown[];
     workspaceRoom: unknown;
+    workspaceTab?: string;
     sessions: Map<string, unknown>;
     renderRooms: () => void;
     renderRoomDetail: () => void;
     _roomMessageHtml: (message: unknown) => string;
     showWorkspaceTab: (tab: string) => Promise<void>;
-    workspaceTab?: string;
+    _onRoomChanged: (change: unknown) => void;
+    _refreshOpenRoom: () => Promise<void>;
+    _startRoomPoll: () => void;
+    _stopRoomPoll: () => void;
+    openRoomTask: () => Promise<void>;
   };
   app.rooms = [];
   app.workspaceRoom = null;
   app.sessions = new Map();
-  return { app, elements };
+  return { app, elements, intervals };
 }
 
 const room = {
@@ -186,6 +198,66 @@ describe('rooms UI', () => {
     expect(
       signature({ ...room, members: [{ ...room.members[0], status: 'idle' }, ...room.members.slice(1)] })
     ).not.toBe(base);
+  });
+
+  it('refreshes the open room and the list on room:changed, and only the list otherwise', () => {
+    const { app } = loadRoomsUi();
+    const calls: string[] = [];
+    const internals = app as unknown as {
+      _isTasksModalOpen: () => boolean;
+      _refreshOpenRoom: () => Promise<void>;
+      _loadRooms: () => Promise<void>;
+    };
+    internals._isTasksModalOpen = () => true;
+    internals._refreshOpenRoom = async () => {
+      calls.push('refresh');
+    };
+    internals._loadRooms = async () => {
+      calls.push('list');
+    };
+    app.workspaceTab = 'rooms';
+    app.workspaceRoom = { id: 'room-1' };
+
+    app._onRoomChanged({ roomId: 'room-1', messageId: 'm1', kind: 'note', at: 1 });
+    expect(calls).toEqual(['refresh', 'list']);
+
+    calls.length = 0;
+    app._onRoomChanged({ roomId: 'room-2', messageId: 'm2', kind: 'note', at: 2 });
+    expect(calls).toEqual(['list']);
+
+    calls.length = 0;
+    internals._isTasksModalOpen = () => false;
+    app._onRoomChanged({ roomId: 'room-1' });
+    expect(calls).toEqual([]);
+  });
+
+  it('keeps a 30s safety poll and clears it when the Rooms tab closes', async () => {
+    const { app, intervals } = loadRoomsUi();
+    (app as unknown as { _loadRooms: () => Promise<void> })._loadRooms = async () => undefined;
+
+    await app.showWorkspaceTab('rooms');
+    expect(intervals).toHaveLength(1);
+    expect(intervals[0].ms).toBe(30_000);
+    expect(intervals[0].cleared).toBe(false);
+
+    await app.showWorkspaceTab('tasks');
+    expect(intervals[0].cleared).toBe(true);
+  });
+
+  it('shows the linked task and opens it from the room pane', async () => {
+    const { app, elements } = loadRoomsUi();
+    app.workspaceRoom = { ...room, taskId: 'tsk_0123456789abcdef' };
+    app.renderRoomDetail();
+    expect(elements.roomDetail.innerHTML).toContain('tsk_0123456789abcdef');
+    expect(elements.roomDetail.innerHTML).toContain('Open task');
+
+    const selected: string[] = [];
+    (app as unknown as { showWorkspaceTab: (tab: string) => Promise<void> }).showWorkspaceTab = async () => undefined;
+    (app as unknown as { selectTask: (id: string) => Promise<void> }).selectTask = async (id) => {
+      selected.push(id);
+    };
+    await app.openRoomTask();
+    expect(selected).toEqual(['tsk_0123456789abcdef']);
   });
 
   it('switches panes and swaps the New Task / New Room buttons', async () => {
