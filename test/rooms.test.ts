@@ -153,6 +153,8 @@ describe('RoomStore messages', () => {
   });
 
   it('mirrors a report only into rooms that contain the reporter', () => {
+    const changes: Array<Record<string, unknown>> = [];
+    store.onMirrored = (change) => changes.push({ ...change });
     const other = store.create({ name: 'Other', memberSessionIds: ['session-b'] });
     expect(other.ok).toBe(true);
     const mirrored = store.mirrorReport('session-a', 'done: tests pass');
@@ -164,7 +166,32 @@ describe('RoomStore messages', () => {
       text: 'done: tests pass',
       taskId: 'task-1',
     });
+
+    expect(changes).toHaveLength(1);
+    expect(changes[0]).toMatchObject({ roomId: room.id, from: 'session-a', kind: 'result' });
+    expect(changes[0].messageId).toBe(messages[messages.length - 1].id);
+    expect(changes[0].at).toBe(messages[messages.length - 1].createdAt);
+    expect(JSON.stringify(changes[0])).not.toContain('done: tests pass');
+
     expect(store.mirrorReport('stranger', 'not mine')).toBe(0);
+    expect(changes).toHaveLength(1);
+  });
+
+  it('emits one mirror event per member room and none for a rejected report', () => {
+    const second = store.create({ name: 'Second', memberSessionIds: ['session-a'] });
+    if (!second.ok) throw new Error(second.reason);
+    const changes: Array<Record<string, unknown>> = [];
+    store.onMirrored = (change) => changes.push({ ...change });
+
+    expect(store.mirrorReport('session-a', 'first')).toBe(2);
+    expect(changes.map((change) => change.roomId).sort()).toEqual([room.id, second.room.id].sort());
+    expect(changes.every((change) => change.kind === 'result')).toBe(true);
+
+    changes.length = 0;
+    expect(store.mirrorReport('session-a', '   ')).toBe(0);
+    expect(store.mirrorReport('', 'no sender')).toBe(0);
+    expect(store.mirrorReport('session-a', 'x'.repeat(MAX_ROOM_MESSAGE_BYTES + 1))).toBe(0);
+    expect(changes).toEqual([]);
   });
 
   it('pins the kind guard to the five documented kinds', () => {

@@ -80,6 +80,19 @@ export interface RoomMessage {
   createdAt: number;
 }
 
+/**
+ * The minimal room-change payload the SSE bus carries. The route module keeps a
+ * structurally identical copy; this one lets the store expose a mirror hook
+ * without importing the web layer. It never contains message text.
+ */
+export interface RoomChangeEvent {
+  roomId: string;
+  messageId?: string;
+  from?: string;
+  kind?: RoomMessageKind;
+  at?: number;
+}
+
 /** A room plus its (bounded) log, as `GET /api/rooms/:id` returns it. */
 export interface RoomWithMessages extends Room {
   messages: RoomMessage[];
@@ -174,6 +187,13 @@ export class RoomStore {
 
   /** Any mutation (create, post, report mirror, link). `room-store.ts` hooks this. */
   onChange: (() => void) | undefined;
+
+  /**
+   * A report was successfully mirrored into one room. The server binds this to
+   * the SSE bus; it fires once per successful `post`, never for a rejected or
+   * empty report, and the payload never contains the report text.
+   */
+  onMirrored: ((change: RoomChangeEvent) => void) | undefined;
 
   constructor(private readonly now: () => number = Date.now) {}
 
@@ -322,7 +342,15 @@ export class RoomStore {
         text,
         ...(room.taskId ? { taskId: room.taskId } : {}),
       });
-      if (result.ok) mirrored++;
+      if (!result.ok) continue;
+      mirrored++;
+      this.onMirrored?.({
+        roomId: room.id,
+        messageId: result.message.id,
+        from: result.message.from,
+        kind: 'result',
+        at: result.message.createdAt,
+      });
     }
     return mirrored;
   }
@@ -410,6 +438,7 @@ export class RoomStore {
     this.cancelWaiters();
     this.rooms.clear();
     this.onChange = undefined;
+    this.onMirrored = undefined;
   }
 
   private park(

@@ -800,6 +800,10 @@ export class WebServer extends EventEmitter {
     this.basePath = normalizeBasePath(basePath || process.env.CODEMAN_BASE_URL);
     this.testMode = testMode;
     this.roomStore = new RoomStore();
+    // Both report paths (the inbox route's mirror and the auto-report service)
+    // call mirrorReport(); its one hook is bound to the SSE bus here, where the
+    // store is owned, so neither call site broadcasts separately.
+    this.roomStore.onMirrored = (change) => this.broadcast(SseEvent.RoomChanged, change);
     this.roomPersistence = new RoomPersistence(this.roomStore);
     this.autoReport = this.createAutoReport(testMode);
     this.taskStore = new TaskStore({
