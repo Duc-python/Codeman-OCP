@@ -319,7 +319,7 @@ Object.assign(CodemanApp.prototype, {
   renderWebviewTab(id, idx) {
     const webview = this.webviews.get(id);
     if (!webview) return '';
-    const isActive = id === this.activeWebviewId;
+    const isActive = id === this.activeWebviewId && !this.activeRoomId;
     const jsonId = escapeHtml(JSON.stringify(id));
     const icon = webview.icon ? escapeHtml(webview.icon) : '';
 
@@ -398,6 +398,10 @@ Object.assign(CodemanApp.prototype, {
     // screen from this tab later. Retired before the await below, which a
     // session:created could otherwise land inside.
     if (options.auto !== true) this._retireUrlSession?.();
+
+    // A dashboard takes the stage back from a room tab, exactly as it does from
+    // a session.
+    this._hideRoomLayer?.();
 
     if (!this.webviewOrder.includes(id)) {
       this.webviewOrder.push(id);

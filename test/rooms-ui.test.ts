@@ -189,6 +189,24 @@ describe('rooms UI', () => {
     expect(agent).toContain('codex');
   });
 
+  it('renders composer drafts into the shared detail HTML', () => {
+    const { app, elements } = loadRoomsUi();
+    app.workspaceRoom = room;
+    (app as unknown as { _renderedRoomId: string })._renderedRoomId = room.id;
+    elements.roomMessageText.value = 'half-written';
+    elements.roomMessageKind.value = 'decision';
+    elements.roomAssignText.value = 'review the timeout';
+    elements.roomAssignTarget.value = 's1';
+
+    app.renderRoomDetail();
+
+    const html = elements.roomDetail.innerHTML;
+    expect(html).toContain('>half-written</textarea>');
+    expect(html).toContain('<option value="decision" selected>');
+    expect(html).toContain('value="review the timeout"');
+    expect(html).toContain('<option value="s1" selected>');
+  });
+
   it('computes a change signature from the last message and roster states', () => {
     const { app } = loadRoomsUi();
     const signature = (app as unknown as { _roomUpdateSignature: (room: unknown) => string })._roomUpdateSignature;
@@ -244,6 +262,38 @@ describe('rooms UI', () => {
     expect(intervals[0].cleared).toBe(true);
   });
 
+  it('polls a room tab even while the Workspace modal is closed', () => {
+    const { app, intervals } = loadRoomsUi();
+    const internals = app as unknown as {
+      activeRoomId: string | null;
+      workspaceTab: string;
+      _startRoomPoll: () => void;
+      _stopRoomPoll: () => void;
+      _syncRoomPoll: () => void;
+      _refreshActiveRoomTab: () => Promise<void>;
+    };
+    let refreshed = 0;
+    internals._refreshActiveRoomTab = async () => {
+      refreshed++;
+    };
+    internals.activeRoomId = 'room-1';
+    internals.workspaceTab = 'rooms';
+
+    internals._startRoomPoll();
+    expect(intervals).toHaveLength(1);
+    // Closing the modal (tasks-ui calls _stopRoomPoll) must not stop the tab's poll.
+    internals._stopRoomPoll();
+    expect(intervals[0].cleared).toBe(false);
+
+    intervals[0].fn();
+    expect(refreshed).toBe(1);
+
+    internals.activeRoomId = null;
+    internals.workspaceTab = 'tasks';
+    internals._syncRoomPoll();
+    expect(intervals[0].cleared).toBe(true);
+  });
+
   it('shows the linked task and opens it from the room pane', async () => {
     const { app, elements } = loadRoomsUi();
     app.workspaceRoom = { ...room, taskId: 'tsk_0123456789abcdef' };
@@ -272,11 +322,13 @@ describe('rooms UI', () => {
     expect(elements.workspaceRoomsPane.hidden).toBe(false);
     expect(elements.newTaskBtn.hidden).toBe(true);
     expect(elements.newRoomBtn.hidden).toBe(false);
+    expect(elements.roomDetail.hidden).toBe(true);
     expect(loads).toEqual(['rooms']);
 
     await app.showWorkspaceTab('tasks');
     expect(elements.workspaceTasksPane.hidden).toBe(false);
     expect(elements.workspaceRoomsPane.hidden).toBe(true);
+    expect(elements.roomDetail.hidden).toBe(false);
     expect(elements.newTaskBtn.hidden).toBe(false);
     expect(elements.newRoomBtn.hidden).toBe(true);
   });

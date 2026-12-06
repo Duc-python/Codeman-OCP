@@ -368,6 +368,8 @@ Object.assign(CodemanApp.prototype, {
    */
   openTileGrid(ids, { focusedId = null, auto = true, mergeSplit = true } = {}) {
     if (!this.canOpenTileGrid()) return false;
+    // The grid is its own stage; a room tab is not left visible underneath it.
+    this._hideRoomLayer?.();
     const grid = (this._tileGrid ||= new TileGridModel());
     const max = window.CodemanTileGrid.TILE_GRID_MAX;
     // The grid and the split are never open together. An open split becomes the
@@ -2654,6 +2656,7 @@ Object.assign(CodemanApp.prototype, {
     // Aborts any in-flight normal select at its next _isStaleSelect check.
     const selectGen = ++this._selectGeneration;
     this._hideWebviewLayer?.();
+    this._hideRoomLayer?.();
     // The one CJK field follows tile focus, and Enter sends to the session
     // active at that moment: a Send on Enter draft typed for one tile must not
     // go to the next. Stash it for the tile left, show the one focused (also
