@@ -584,3 +584,30 @@ atomic. Attention items already carried `taskId`.
   the task detail.
 - Checks progress over SSE instead of one long POST; PR title/body editing.
 - A real-browser (Playwright) test for the review gutter; the current suite is JSDOM.
+
+## Wave 9 — shipped
+
+Wave 9 closed the three follow-ups that made the Wave 8 surfaces feel one step behind: a task link
+now survives the trip to a phone, a running check batch reports progress while it runs, and a room
+sees an agent's mirrored report immediately. It shipped as three worker tracks on top of `8c4235a5`,
+merged one at a time, plus one lead fix found in review.
+
+| Area                  | Where                                                                                              | What shipped                                                                                                                                                                                                                                                                                                                                                                                                         |
+| --------------------- | -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Task deep links       | `src/web/public/constants.js`, `app.js`, `attention-ui.js`, `src/web/server.ts`                    | `#task=<id>` is parsed at boot and on `hashchange`; a session key wins when both are present; a bounded 30 s wait follows `workspaceTask:changed` so a link can arrive before the task list does; opening another tab or Home retires the pending link. Attention items open their task first and fall back to the session only when the task is gone. Push payloads carry `#task=` when the owner can see the task. |
+| Push cold start       | `src/web/public/sw.js`                                                                             | The service worker used to rebuild the click URL from `sessionId` and ignore the server's `url`. It now honours the named deep link and prefixes a hash-only URL with the mount, so a cold-start phone click opens the task; `#session=` remains the fallback. Tested by running the shipped worker in `vm`.                                                                                                         |
+| Review check progress | `src/review-checks.ts`, `src/web/routes/review-routes.ts`, `src/web/sse-events.ts`, `review-ui.js` | `CheckRunner.onProgress` emits cloned snapshots (batch start, each check start/finish, final) over `review:checkProgress { sessionId, run }`; the payload carries no cwd. The review panel upserts by `runId` for the active session, disables its buttons while running, re-enables on the final snapshot, and repairs a missed event by re-fetching when opened. The `POST /checks` response is unchanged.         |
+| Room report SSE       | `src/rooms.ts`, `src/web/server.ts`                                                                | `RoomStore.onMirrored` broadcasts one `room:changed` per member room after a successful report mirror, with the same minimal payload as other room mutations (never text). Both the inbox route and the auto-report service emit through the one store hook; `RoomChangeEvent` lives in `rooms.ts` and the route re-exports it.                                                                                      |
+
+**Merge log:** `eadee2be` (room reports) → `72751857` (single event type) → `109771b7` (check
+progress) → `68635387` (task links) → `88e74fcc` (push cold start) → `8c4235a5…88e74fcc` on master.
+The full gate ran 18,629 tests; two timing-sensitive files failed only under load (`git-fetch`,
+`webview-proxy-timeout`) and passed twice in isolation, the same load pattern recorded for earlier
+waves.
+
+**Known follow-ups (Wave 10 candidates):**
+
+- Room chat as a first-class tab on the main strip (in progress): click a room to open it full
+  width, several room tabs with per-room drafts, SSE refresh, local restore.
+- Persist room tab refs server-side and let them join named groups once the client model settles.
+- A real-browser test for the room tab layer on phone widths.
