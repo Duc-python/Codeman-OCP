@@ -5840,6 +5840,7 @@ Object.assign(CodemanApp.prototype, {
     this.cancelCloseSession();
     this.closeTokenStats();
     this.closeAttentionDrawer?.();
+    this.closeTasks?.();
     document.getElementById('monitorPanel').classList.remove('open');
     // Collapse subagents panel (don't hide it permanently)
     const subagentsPanel = document.getElementById('subagentsPanel');

@@ -272,6 +272,9 @@ const _SSE_HANDLER_MAP = [
   [SSE_EVENTS.ATTENTION_ITEM, '_onAttentionItem'],
   [SSE_EVENTS.ATTENTION_UPDATED, '_onAttentionUpdated'],
 
+  // Workspace tasks (handlers in tasks-ui.js)
+  [SSE_EVENTS.WORKSPACE_TASK_CHANGED, '_onWorkspaceTaskChanged'],
+
   // Subagents (Claude Code background agents)
   [SSE_EVENTS.SUBAGENT_DISCOVERED, '_onSubagentDiscovered'],
   [SSE_EVENTS.SUBAGENT_UPDATED, '_onSubagentUpdated'],

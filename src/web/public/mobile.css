@@ -612,6 +612,16 @@ html.mobile-init .file-browser-panel {
     max-width: 100vw;
     box-shadow: none;
   }
+  /* Tasks stays in the phone header: the modal is a full-screen sheet below, and
+     it is the only entry to the task board (the palette carries sessions, not tasks). */
+  .btn-icon-header.btn-tasks {
+    width: 44px;
+    height: 44px;
+  }
+  .btn-icon-header.btn-tasks svg {
+    width: 18px;
+    height: 18px;
+  }
   .mobile-overview-activity {
     position: relative;
     display: inline-flex;

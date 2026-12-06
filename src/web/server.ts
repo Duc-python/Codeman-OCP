@@ -3182,6 +3182,7 @@ export class WebServer extends EventEmitter {
       'hook:',
       'approval:',
       'attention:',
+      'workspaceTask:',
       'image:',
       'scheduled:',
       'team:',
@@ -3190,7 +3191,18 @@ export class WebServer extends EventEmitter {
       'custom-model:',
     ];
     if (SESSION_PREFIXES.some((p) => event.startsWith(p))) {
-      const d = (data ?? {}) as { sessionId?: string; id?: string; session?: { id?: string }; username?: string };
+      const d = (data ?? {}) as {
+        sessionId?: string;
+        id?: string;
+        session?: { id?: string };
+        task?: { owner?: string };
+        username?: string;
+      };
+      // Workspace task records carry their owner directly (there may be no live
+      // session for a backlog/archived task), so resolve it before falling back.
+      if (event.startsWith('workspaceTask:')) {
+        return { owner: d.task?.owner, sessionScoped: true };
+      }
       const sessionId = d.sessionId ?? d.id ?? d.session?.id;
       const owner = sessionId ? this.sessions.get(sessionId)?.owner : undefined;
       // `remote:hostWaking` / `remote:hostWakeFailed` for a create/attach wake have no
