@@ -1292,6 +1292,7 @@ class CodemanApp {
     this.loadQuickStartCases(null, settingsPromise);
     this._initRunMode();
     this.initWebviews?.();
+    this.initRoomTabs?.();
     this.setupEventListeners();
     // Mobile: ensure button taps register even when keyboard is visible.
     // On mobile, tapping a button while the soft keyboard is up causes the
@@ -1524,22 +1525,28 @@ class CodemanApp {
         const digitMatch = code.match(/^Digit([1-9])$/);
         if (digitMatch) {
           const idx = parseInt(digitMatch[1], 10) - 1;
-          // Sessions occupy 1..N and web tabs continue from N+1, matching the
-          // numbers actually painted on the tabs. Resolve through the same
-          // live-session projection the render paints: sessionOrder can
-          // transiently hold a dead id (delete raced against the order sync),
-          // and raw indexing then names the wrong tab for every key to its
-          // right, web tabs included.
+          // Sessions occupy 1..N, web tabs continue from N+1 and room tabs
+          // after those, matching the numbers actually painted on the tabs.
+          // Resolve through the same live-session projection the render paints:
+          // sessionOrder can transiently hold a dead id (delete raced against
+          // the order sync), and raw indexing then names the wrong tab for every
+          // key to its right.
           const live = this.sessionOrder.filter((id) => this.sessions.has(id));
+          const liveWebviews = (this.webviewOrder || []).filter((id) => !this.webviews || this.webviews.has(id));
           if (idx < live.length) {
             e.preventDefault();
             this.selectSession(live[idx]);
           } else {
             const webIdx = idx - live.length;
-            const webId = (this.webviewOrder || [])[webIdx];
-            if (webId) {
+            if (webIdx < liveWebviews.length) {
               e.preventDefault();
-              this.openWebview(webId);
+              this.openWebview(liveWebviews[webIdx]);
+            } else {
+              const roomId = (this.roomTabOrder || [])[webIdx - liveWebviews.length];
+              if (roomId) {
+                e.preventDefault();
+                this.openRoomTab(roomId);
+              }
             }
           }
           return;
@@ -6693,6 +6700,7 @@ class CodemanApp {
   /** What the rail search matches on a row: a session's name, a web tab's title. */
   _tabRowSearchName(tab) {
     if (tab.dataset.webviewId) return this.webviews?.get(tab.dataset.webviewId)?.name || '';
+    if (tab.dataset.roomId) return this.roomTabs?.get(tab.dataset.roomId)?.name || '';
     return tab.querySelector('.tab-name')?.dataset.fullName || '';
   }
 
@@ -7055,6 +7063,8 @@ class CodemanApp {
     if (!container) return;
     const tab =
       (sessionId && container.querySelector(`.session-tab[data-id="${sessionId}"]`)) ||
+      (sessionId && container.querySelector(`.session-tab[data-webview-id="${sessionId}"]`)) ||
+      (sessionId && container.querySelector(`.session-tab[data-room-id="${sessionId}"]`)) ||
       container.querySelector('.session-tab.active');
     if (!tab) return;
 
@@ -7115,7 +7125,7 @@ class CodemanApp {
    * @returns {boolean}
    */
   _noteActiveTabBand(container) {
-    const id = this.activeWebviewId ? null : this.activeSessionId;
+    const id = this.activeWebviewId || this.activeRoomId ? null : this.activeSessionId;
     const tab = id && container ? container.querySelector(`.session-tab[data-id="${id}"]`) : null;
     const prev = this._activeTabBand;
     if (!tab) {
@@ -7266,7 +7276,18 @@ class CodemanApp {
     const webTabsUnchanged =
       existingWebIds.length === wantedWebIds.length && existingWebIds.every((id, i) => id === wantedWebIds[i]);
 
-    // Check if we can do incremental update (same session IDs and same web tabs)
+    // Room tabs live at the end of the strip too. They are per-device state, not
+    // part of the grouped projection, so the same id comparison forces the full
+    // rebuild when one opens or closes.
+    const existingRoomIds = [...container.querySelectorAll('.session-tab[data-room-id]')].map(
+      t => t.dataset.roomId
+    );
+    const wantedRoomIds = (this.roomTabOrder || []).filter(id => this.roomTabs?.has(id));
+    const roomTabsUnchanged =
+      existingRoomIds.length === wantedRoomIds.length && existingRoomIds.every((id, i) => id === wantedRoomIds[i]);
+
+    // Check if we can do incremental update (same session IDs, same web tabs and
+    // the same room tabs)
     // The grouped rail's structure (sections, collapse, the shown exception) can
     // change while the id sets stay equal; the in-place patch below cannot move
     // or hide a row, so any structural change takes the full rebuild.
@@ -7278,6 +7299,7 @@ class CodemanApp {
     const canIncremental = existingIds.size === currentIds.size &&
       [...existingIds].every(id => currentIds.has(id)) &&
       webTabsUnchanged &&
+      roomTabsUnchanged &&
       !this._isTabGroupStructureStale(groupProjection) &&
       (clusterLayout ? clusterLayout.key : null) === (this._lastTabClusterKey ?? null);
 
@@ -7307,12 +7329,12 @@ class CodemanApp {
         const railOrder = listOrder?.has(id) ? String(listOrder.get(id)) : '';
         if (tab.style.order !== railOrder) tab.style.order = railOrder;
 
-        // A web tab owns the active state while one is open. activeSessionId stays
-        // set (the terminal keeps streaming underneath, and switching back is
+        // A web or room tab owns the active state while one is open. activeSessionId
+        // stays set (the terminal keeps streaming underneath, and switching back is
         // instant): only the highlight moves. Without this the debounced render
-        // re-marks the session tab active moments after a web tab was selected,
+        // re-marks the session tab active moments after another tab was selected,
         // leaving two tabs lit at once.
-        const isActive = id === this.activeSessionId && !this.activeWebviewId;
+        const isActive = id === this.activeSessionId && !this.activeWebviewId && !this.activeRoomId;
         const status = session.status || 'idle';
         const name = this.getSessionName(session);
         const taskStats = session.taskStats || { running: 0, total: 0 };
@@ -7735,8 +7757,9 @@ class CodemanApp {
 
   // Middle-click closes a tab, mirroring browser tab strips. Session tabs go
   // through requestCloseSession (the same confirm modal as the x button), web
-  // tabs through closeWebviewTab (same as theirs). Delegated on the container:
-  // tabs are re-rendered wholesale, the container is stable.
+  // tabs through closeWebviewTab, room tabs through closeRoomTab (same as
+  // theirs). Delegated on the container: tabs are re-rendered wholesale, the
+  // container is stable.
   _setupTabMiddleClickClose() {
     const container = this.$('sessionTabs');
     if (!container || this._tabAuxClickBound) return;
@@ -7749,6 +7772,7 @@ class CodemanApp {
       e.stopPropagation();
       if (tab.dataset.id) this.requestCloseSession(tab.dataset.id);
       else if (tab.dataset.webviewId) this.closeWebviewTab?.(tab.dataset.webviewId);
+      else if (tab.dataset.roomId) this.closeRoomTab?.(tab.dataset.roomId);
     });
   }
 
@@ -7831,9 +7855,9 @@ class CodemanApp {
       if (!session) continue; // Skip if session was removed
       const railOrderStyle = listOrder?.has(id) ? ` style="order:${listOrder.get(id)}"` : '';
 
-      // See the note in the incremental path: a web tab owns the active highlight
-      // while one is open, even though activeSessionId stays set.
-      const isActive = id === this.activeSessionId && !this.activeWebviewId;
+      // See the note in the incremental path: a web or room tab owns the active
+      // highlight while one is open, even though activeSessionId stays set.
+      const isActive = id === this.activeSessionId && !this.activeWebviewId && !this.activeRoomId;
       const status = session.status || 'idle';
       const name = this.getSessionName(session);
       const mode = session.mode || 'claude';
@@ -7926,15 +7950,17 @@ class CodemanApp {
 
     if (clusterLayout) {
       // Clustered by case. Web tabs keep their flat-strip Alt+N slot (after
-      // every session), each in a box of its own.
+      // every session), each in a box of its own. Room tabs stay last, outside
+      // the case boxes; they are not part of the case projection.
       parts.push(this._renderTabClusters(clusterLayout, rowHtml, _tabIdx));
+      parts.push(this.renderRoomTabs?.(_tabIdx + clusterLayout.webviewIds.length) || '');
       this._hiddenTabGroupByRef = new Map();
     } else if (groupProjection) {
       // Grouped vertical rail. Web tabs keep their flat-strip Alt+N slot (after
-      // every session), wherever their group puts them.
-      const webviewSlots = new Map(
-        (this.webviewOrder || []).filter((wid) => this.webviews?.has(wid)).map((wid, i) => [wid, _tabIdx + i])
-      );
+      // every session), wherever their group puts them. Room tabs are not part
+      // of the grouped projection and render after it, at the end of the rail.
+      const liveWebviews = (this.webviewOrder || []).filter((wid) => this.webviews?.has(wid));
+      const webviewSlots = new Map(liveWebviews.map((wid, i) => [wid, _tabIdx + i]));
       parts.push(
         window.CodemanTabLayout.renderProjection(
           groupProjection,
@@ -7945,6 +7971,7 @@ class CodemanApp {
           escapeHtml
         )
       );
+      parts.push(this.renderRoomTabs?.(_tabIdx + liveWebviews.length) || '');
       this._hiddenTabGroupByRef = new Map(Object.entries(groupProjection.hiddenTabGroupByRef));
     } else {
       parts.push(...rowHtml.values());
@@ -7952,6 +7979,9 @@ class CodemanApp {
       // Alt+N numbering. They carry data-webview-id instead of data-id, so every
       // session-tab code path above (drag-and-drop, alerts, badges) skips them.
       parts.push(this.renderWebviewTabs ? this.renderWebviewTabs(_tabIdx) : '');
+      // Room tabs render last, after the web tabs, continuing the same numbering.
+      const liveWebviews = (this.webviewOrder || []).filter((wid) => this.webviews?.has(wid));
+      parts.push(this.renderRoomTabs?.(_tabIdx + liveWebviews.length) || '');
       this._hiddenTabGroupByRef = new Map();
     }
     this._lastTabGroupStructureKey = this._tabGroupStructureKey(groupProjection);
@@ -8135,6 +8165,7 @@ class CodemanApp {
 
   /** Select a session row or open a web-tab row (Enter/Space, either layout). */
   _activateTabRow(row) {
+    if (row?.dataset.roomId) return this.openRoomTab(row.dataset.roomId);
     if (row?.dataset.webviewId) return this.openWebview(row.dataset.webviewId);
     if (row?.dataset.id) return this.selectSession(row.dataset.id, { forceReload: true });
     return undefined;
@@ -8168,6 +8199,7 @@ class CodemanApp {
     if (!item) return null;
     if (item.dataset.tabGroupHeader) return `group:${item.dataset.tabGroupHeader}`;
     if (item.dataset.webviewId) return `webview:${item.dataset.webviewId}`;
+    if (item.dataset.roomId) return `room:${item.dataset.roomId}`;
     if (item.dataset.id) return `session:${item.dataset.id}`;
     return null;
   }
@@ -8191,6 +8223,13 @@ class CodemanApp {
       if (sorted) rows.sort((a, b) => orderOf(a) - orderOf(b));
       items.push(...rows);
     }
+    // Room tabs are appended after the grouped projection (never placed in a
+    // group), and are still part of the rail's keyboard walk.
+    items.push(
+      ...container.querySelectorAll(
+        ':scope > .session-tab[data-room-id][role="treeitem"]:not(.tab-filtered-out)'
+      )
+    );
     return items;
   }
 
@@ -10655,6 +10694,10 @@ class CodemanApp {
     // fails toward acknowledging rather than toward an alert that can never be
     // cleared.
     const userInitiated = options?.auto !== true;
+    // A session tab takes the stage back from a room tab too, including when it
+    // is the session that was underneath the room (the early return below would
+    // otherwise leave room mode on screen).
+    this._hideRoomLayer?.();
     if (this.activeSessionId === sessionId && !forceReload) {
       // Tapping the tab you are already on is still "I checked it". The alert
       // can be armed on the ACTIVE tab (a live idle_prompt fires regardless of

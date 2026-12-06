@@ -526,7 +526,7 @@ describe('file preview dock lifecycle', () => {
     // The floating overlay's z-index 5100 would put a docked pane above every
     // modal backdrop (1000) and the response viewer sheet (5000).
     const docked = stylesCss.match(
-      /\.main:not\(\.tiles-active, \.webview-active\) > \.file-preview-overlay\.is-docked \{([^}]*)\}/
+      /\.main:not\(\.tiles-active, \.webview-active(?:, \.room-active)?\) > \.file-preview-overlay\.is-docked \{([^}]*)\}/
     );
     expect(docked).not.toBeNull();
     expect(docked![1]).toMatch(/z-index:\s*auto;/);

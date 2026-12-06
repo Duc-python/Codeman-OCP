@@ -501,6 +501,13 @@
            switching tabs does not reload (and re-authenticate) a dashboard. -->
       <div class="webview-layer" id="webviewLayer"></div>
 
+      <!-- Room tab layer: one panel for the active room, a sibling of
+           #webviewLayer. Room tabs are per-device; only the active room paints,
+           so the composer's element ids are never duplicated across hidden tabs. -->
+      <div class="room-layer" id="roomLayer">
+        <div class="room-tab-panel" id="roomTabPanel" role="region" aria-label="Room conversation" aria-live="polite"></div>
+      </div>
+
       <!-- Welcome Overlay (shown when no session active) -->
       <div class="welcome-overlay" id="welcomeOverlay">
         <!-- Open tabs as a rail docked to the left edge (home-sessions.js).
@@ -4851,6 +4858,7 @@
   <script defer src="attention-ui.js"></script>
   <script defer src="tasks-ui.js"></script>
   <script defer src="rooms-ui.js"></script>
+  <script defer src="room-tabs.js"></script>
   <script defer src="reboot-restore-ui.js"></script>
   <script defer src="admin-ui.js"></script>
   <script defer src="session-ui.js"></script>

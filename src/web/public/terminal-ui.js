@@ -3068,6 +3068,9 @@ Object.assign(CodemanApp.prototype, {
   },
 
   showWelcome() {
+    // The welcome screen is a stage choice too: a room tab cannot stay active
+    // behind it (closing the active room with no session lands here).
+    this._hideRoomLayer?.();
     this._chatViewHide?.();
     // Phones get the session overview instead of the welcome screen: on a small
     // screen "which session is blocked on me" beats "how do I start one". The

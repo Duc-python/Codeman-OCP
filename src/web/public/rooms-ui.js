@@ -1,22 +1,31 @@
 /**
- * @fileoverview Control Room UI: the Rooms tab of the Workspace modal.
+ * @fileoverview Control Room UI: the Rooms list in the Workspace modal and the
+ * room conversation's first-class tab (room-tabs.js).
  *
  * A room is a durable, typed log shared by a fixed roster of sessions (see
- * `src/rooms.ts` and `docs/agent-workspace-plan.md`). This panel is the human
- * moderator: read the log, post a note/request/decision, hand one brief to a
- * member or to all of them, and export Markdown. It is deliberately not a chat
- * app: messages are data, and `Assign` is the only action that types a prompt.
+ * `src/rooms.ts` and `docs/agent-workspace-plan.md`). This module owns the
+ * rendering and the actions: read the log, post a note/request/decision, hand
+ * one brief to a member or to all of them, and export Markdown. It is
+ * deliberately not a chat app: messages are data, and `Assign` is the only
+ * action that types a prompt.
+ *
+ * The Workspace modal is only the room LIST and creation surface now: a row
+ * opens the room's tab (room-tabs.js), where the detail markup renders. The
+ * same `_roomDetailHtml()` feeds the tab panel and the legacy modal pane, so
+ * there is one composer/roster/log and one set of actions.
  *
  * The backend broadcasts a minimal `room:changed` event (never message text);
- * the panel refreshes the open room and the list from it. A 30 s safety poll
- * remains for a dropped SSE stream. Closing the Workspace modal stops the timer.
+ * the tab and the list refresh from it. A 30 s safety poll remains for a
+ * dropped SSE stream and runs while a room tab is open, even with the modal
+ * closed.
  *
  * @mixin Extends CodemanApp.prototype via Object.assign
  * @dependency app.js (CodemanApp class, this.sessions, SSE listener table)
  * @dependency constants.js (escapeHtml, SSE_EVENTS)
  * @dependency tasks-ui.js (openTasks/closeTasks own the modal shell)
  * @dependency api-client.js at runtime (this._apiJson)
- * @loadorder 11.9 of 18, after tasks-ui.js
+ * @dependency room-tabs.js (openRoomTab/closeRoomTab own the tab stage)
+ * @loadorder 11.9 of 18, after tasks-ui.js, before room-tabs.js
  */
 
 const ROOM_KIND_LABELS = {
@@ -27,7 +36,10 @@ const ROOM_KIND_LABELS = {
   note: 'Note',
 };
 
-/** Safety poll while the Rooms tab is open; `room:changed` is the normal path. */
+/** Composer select order, matching the old modal markup. */
+const ROOM_KIND_ORDER = ['note', 'status', 'request', 'result', 'decision'];
+
+/** Safety poll while a room surface is open; `room:changed` is the normal path. */
 const ROOM_POLL_MS = 30_000;
 
 Object.assign(CodemanApp.prototype, {
@@ -44,6 +56,9 @@ Object.assign(CodemanApp.prototype, {
     const newRoom = document.getElementById('newRoomBtn');
     if (newTask) newTask.hidden = rooms;
     if (newRoom) newRoom.hidden = !rooms;
+    // The modal is the room list now; the conversation lives in the room tab.
+    const roomDetail = document.getElementById('roomDetail');
+    if (roomDetail) roomDetail.hidden = rooms;
     this.workspaceTab = rooms ? 'rooms' : 'tasks';
     if (rooms) {
       this._startRoomPoll();
@@ -63,6 +78,11 @@ Object.assign(CodemanApp.prototype, {
     this.rooms = Array.isArray(data.rooms) ? data.rooms : [];
     if (this.workspaceRoom && !this.rooms.some((room) => room.id === this.workspaceRoom.id)) {
       this.workspaceRoom = null;
+    }
+    // Keep restored tab labels current without persisting a full room snapshot.
+    for (const room of this.rooms) {
+      const tab = this.roomTabs?.get?.(room.id);
+      if (tab && room.name && tab.name !== room.name) tab.name = room.name;
     }
     this.renderRooms();
   },
@@ -87,14 +107,14 @@ Object.assign(CodemanApp.prototype, {
       list.innerHTML = '<div class="tasks-empty">No room matches this filter.</div>';
       return;
     }
-    const selectedId = this.workspaceRoom?.id;
+    const selectedId = this.activeRoomId || this.workspaceRoom?.id;
     list.innerHTML = visible
       .map((room) => {
         const selected = room.id === selectedId ? ' selected' : '';
         const members = Array.isArray(room.memberSessionIds) ? room.memberSessionIds.length : 0;
         return (
-          `<button type="button" class="room-row${selected}" data-room-id="${escapeHtml(room.id)}" onclick="app.selectRoom('${escapeHtml(room.id)}')">` +
-          `<span class="room-row-title">${escapeHtml(room.name)}</span>` +
+          `<button type="button" class="room-row${selected}" data-room-id="${escapeHtml(room.id)}" onclick="app.openRoomTab('${escapeHtml(room.id)}')">` +
+          `<span class="room-row-title" data-i18n-skip>${escapeHtml(room.name)}</span>` +
           `<span class="room-row-meta">${members} member${members === 1 ? '' : 's'}${
             room.messageCount ? ` · ${room.messageCount} message${room.messageCount === 1 ? '' : 's'}` : ''
           }</span>` +
@@ -104,16 +124,9 @@ Object.assign(CodemanApp.prototype, {
       .join('');
   },
 
+  /** The list row's action: open the room's first-class tab, not a modal detail. */
   async selectRoom(id) {
-    const data = await this._apiJson(`/api/rooms/${encodeURIComponent(id)}`);
-    if (!data?.id) {
-      this.showToast('Room not found', 'warning');
-      return;
-    }
-    this.workspaceRoom = data;
-    this._roomSignature = this._roomUpdateSignature(data);
-    this.renderRooms();
-    this.renderRoomDetail();
+    return this.openRoomTab(id);
   },
 
   /** A cheap "did anything visible change" key: last message + roster states. */
@@ -127,12 +140,23 @@ Object.assign(CodemanApp.prototype, {
 
   /**
    * SSE `room:changed`: never carries text, only `{ roomId, messageId?, from?,
-   * kind?, at? }`. Refresh the open room (signature-gated so an unchanged room
-   * does not repaint under a draft) and the list. A closed panel does nothing.
+   * kind?, at? }`. Refresh the active room tab and/or the open modal list. A
+   * room tab that is not active is marked stale and refreshes on activation.
    */
   _onRoomChanged(change) {
-    if (!this._isTasksModalOpen() || this.workspaceTab !== 'rooms') return;
     const roomId = change && change.roomId ? String(change.roomId) : '';
+    const modalRooms =
+      this.workspaceTab === 'rooms' &&
+      (typeof this._isTasksModalOpen === 'function' ? this._isTasksModalOpen() : false);
+
+    if (roomId && this.roomTabOrder?.includes?.(roomId)) {
+      if (this.activeRoomId === roomId) {
+        Promise.resolve(this._refreshActiveRoomTab?.()).catch(() => undefined);
+      } else {
+        this._markRoomTabStale?.(roomId);
+      }
+    }
+    if (!modalRooms) return;
     if (roomId && this.workspaceRoom?.id === roomId) this._refreshOpenRoom();
     Promise.resolve(this._loadRooms()).catch(() => undefined);
   },
@@ -161,52 +185,129 @@ Object.assign(CodemanApp.prototype, {
     }
   },
 
-  _startRoomPoll() {
-    this._stopRoomPoll();
-    // Safety net only: `room:changed` refreshes immediately. This catches a
-    // dropped SSE stream (the app's watchdog reconnects, but a missed event is
-    // cheap to repair).
-    this._roomPollTimer = setInterval(() => {
-      if (!this._isTasksModalOpen() || this.workspaceTab !== 'rooms') return;
-      this._refreshOpenRoom();
-    }, ROOM_POLL_MS);
+  /**
+   * The safety poll follows every surface that shows a live room: the active
+   * room tab (modal closed) and the Rooms pane of the modal. It stops when
+   * neither is showing.
+   */
+  _roomPollNeeded() {
+    if (this.activeRoomId) return true;
+    if (this.workspaceTab !== 'rooms') return false;
+    return typeof this._isTasksModalOpen === 'function' ? this._isTasksModalOpen() : true;
   },
 
-  _stopRoomPoll() {
+  _clearRoomPoll() {
     if (this._roomPollTimer) clearInterval(this._roomPollTimer);
     this._roomPollTimer = null;
   },
 
+  _startRoomPoll() {
+    this._clearRoomPoll();
+    if (!this._roomPollNeeded()) return;
+    // Safety net only: `room:changed` refreshes immediately. This catches a
+    // dropped SSE stream (the app's watchdog reconnects, but a missed event is
+    // cheap to repair).
+    this._roomPollTimer = setInterval(() => {
+      if (!this._roomPollNeeded()) {
+        this._clearRoomPoll();
+        return;
+      }
+      if (this.activeRoomId) {
+        Promise.resolve(this._refreshActiveRoomTab?.()).catch(() => undefined);
+      }
+      const modalRooms =
+        this.workspaceTab === 'rooms' && (typeof this._isTasksModalOpen !== 'function' || this._isTasksModalOpen());
+      if (modalRooms && this.workspaceRoom) this._refreshOpenRoom();
+    }, ROOM_POLL_MS);
+  },
+
+  /** Closing the modal does not stop the poll while a room tab stays open. */
+  _stopRoomPoll() {
+    if (this.activeRoomId) return;
+    this._clearRoomPoll();
+  },
+
+  _syncRoomPoll() {
+    if (this._roomPollNeeded()) this._startRoomPoll();
+    else this._stopRoomPoll();
+  },
+
   /** Jump from a linked room to its workspace Task (the Tasks pane owns the detail). */
   async openRoomTask() {
-    const taskId = this.workspaceRoom?.taskId;
+    const taskId = this._roomForAction()?.taskId;
     if (!taskId) return;
     await this.showWorkspaceTab('tasks');
     await this.selectTask?.(taskId);
   },
 
+  /**
+   * The element the room composer/actions read from and write to. In the tab
+   * stage that is the single `#roomTabPanel`; the Workspace modal's old detail
+   * pane stays a fallback for callers that still render it.
+   */
+  _roomScopeEl() {
+    if (this.activeRoomId) return document.getElementById('roomTabPanel') || document.getElementById('roomDetail');
+    return document.getElementById('roomDetail');
+  },
+
+  /** Query a composer control in the CURRENT scope, never another hidden pane's id. */
+  _roomField(id) {
+    const scope = this._roomScopeEl();
+    const scoped = scope && typeof scope.querySelector === 'function' ? scope.querySelector(`#${id}`) : null;
+    return scoped || document.getElementById(id);
+  },
+
+  /** The room the actions apply to: the active tab first, then the legacy pane. */
+  _roomForAction() {
+    if (this.activeRoomId) return this.roomTabs?.get?.(this.activeRoomId) || this.workspaceRoom || null;
+    return this.workspaceRoom || null;
+  },
+
+  _readRoomDraft() {
+    return {
+      message: this._roomField('roomMessageText')?.value || '',
+      kind: this._roomField('roomMessageKind')?.value || 'note',
+      target: this._roomField('roomAssignTarget')?.value || '__all__',
+      assign: this._roomField('roomAssignText')?.value || '',
+    };
+  },
+
+  /** Re-read the room after a post/assign. In a tab this repaints the one panel. */
+  async _reloadRoomAfterAction(id) {
+    if (this.activeRoomId === id) {
+      await this._refreshActiveRoomTab?.({ force: true });
+      return;
+    }
+    await this.selectRoom(id);
+  },
+
+  /**
+   * Paint the room detail. The tab panel and the legacy modal pane both use
+   * this one helper, so the composer, roster, log and actions cannot drift.
+   */
   renderRoomDetail() {
-    const el = document.getElementById('roomDetail');
+    const el = this._roomScopeEl();
     if (!el) return;
-    const room = this.workspaceRoom;
+    const room = this._roomForAction();
     if (!room) {
       el.innerHTML = '<div class="tasks-empty">Select a room, or create one with New Room.</div>';
       this._renderedRoomId = null;
       return;
     }
-    // Keep an in-progress draft across poll-driven re-renders of the same room. A
-    // new message can repaint the pane while the user is mid-sentence elsewhere on
-    // the page; switching rooms deliberately starts clean.
-    const sameRoom = this._renderedRoomId === room.id;
-    const draft = sameRoom
-      ? {
-          message: document.getElementById('roomMessageText')?.value || '',
-          kind: document.getElementById('roomMessageKind')?.value || 'note',
-          target: document.getElementById('roomAssignTarget')?.value || '__all__',
-          assign: document.getElementById('roomAssignText')?.value || '',
-        }
-      : null;
+    // Keep an in-progress draft across poll-driven re-renders of the same room.
+    // Tab switches stash drafts in room-tabs.js and pass the destination's back.
+    let draft = null;
+    if (this.activeRoomId) {
+      draft = this.roomTabDrafts?.get?.(this.activeRoomId) || null;
+    } else if (this._renderedRoomId === room.id) {
+      draft = this._readRoomDraft();
+    }
     this._renderedRoomId = room.id;
+    el.innerHTML = this._roomDetailHtml(room, draft);
+  },
+
+  /** One room's detail markup, shared by the tab panel and the modal fallback. */
+  _roomDetailHtml(room, draft = null) {
     const members = Array.isArray(room.members) ? room.members : [];
     const messages = Array.isArray(room.messages) ? room.messages : [];
     const roster = members
@@ -225,19 +326,24 @@ Object.assign(CodemanApp.prototype, {
       ? `<div class="task-detail-sub">Task <code data-i18n-skip>${escapeHtml(room.taskId)}</code> ` +
         `<button class="btn-toolbar btn-sm" onclick="app.openRoomTask()">Open task</button></div>`
       : '';
+    const target = draft?.target || '__all__';
     const options = [
-      `<option value="__all__">All members</option>`,
+      `<option value="__all__"${target === '__all__' ? ' selected' : ''}>All members</option>`,
       ...members.map(
         (member) =>
-          `<option value="${escapeHtml(member.id)}"${member.alive ? '' : ' disabled'}>${escapeHtml(member.name || member.id.slice(0, 8))}${
-            member.alive ? '' : ' (offline)'
-          }</option>`
+          `<option value="${escapeHtml(member.id)}"${member.alive ? '' : ' disabled'}${
+            member.alive && target === member.id ? ' selected' : ''
+          }>${escapeHtml(member.name || member.id.slice(0, 8))}${member.alive ? '' : ' (offline)'}</option>`
       ),
     ].join('');
-    el.innerHTML = `
+    const kind = draft?.kind && ROOM_KIND_LABELS[draft.kind] ? draft.kind : 'note';
+    const kindOptions = ROOM_KIND_ORDER.map(
+      (value) => `<option value="${value}"${value === kind ? ' selected' : ''}>${ROOM_KIND_LABELS[value]}</option>`
+    ).join('');
+    return `
       <div class="room-detail-head">
         <div>
-          <h4 class="task-detail-title">${escapeHtml(room.name)}</h4>
+          <h4 class="task-detail-title" data-i18n-skip>${escapeHtml(room.name)}</h4>
           <div class="task-detail-sub">${members.length} member${members.length === 1 ? '' : 's'}</div>
           ${taskLine}
         </div>
@@ -249,40 +355,22 @@ Object.assign(CodemanApp.prototype, {
         <div class="room-assign-label">Hand a brief to</div>
         <div class="room-assign-row">
           <select id="roomAssignTarget" class="tasks-status-filter" aria-label="Assignment target">${options}</select>
-          <input type="text" id="roomAssignText" class="search-input" maxlength="2000" placeholder="One line of direction&hellip;" autocomplete="off">
+          <input type="text" id="roomAssignText" class="search-input" maxlength="2000" placeholder="One line of direction&hellip;" autocomplete="off" value="${escapeHtml(draft?.assign || '')}">
           <button class="btn-toolbar btn-sm btn-primary" onclick="app.assignRoomBrief()">Assign</button>
         </div>
       </div>
       <div class="room-composer">
         <div class="room-composer-row">
           <select id="roomMessageKind" class="tasks-status-filter" aria-label="Message kind">
-            <option value="note">Note</option>
-            <option value="status">Status</option>
-            <option value="request">Request</option>
-            <option value="result">Result</option>
-            <option value="decision">Decision</option>
+            ${kindOptions}
           </select>
-          <textarea id="roomMessageText" class="task-form-textarea" rows="2" maxlength="16384" placeholder="Post to the room&hellip;"></textarea>
+          <textarea id="roomMessageText" class="task-form-textarea" rows="2" maxlength="16384" placeholder="Post to the room&hellip;">${escapeHtml(draft?.message || '')}</textarea>
         </div>
         <div class="room-composer-actions">
           <button class="btn-toolbar btn-sm btn-primary" onclick="app.postRoomMessage()">Post</button>
         </div>
       </div>
     `;
-    if (!draft) return;
-    const messageEl = document.getElementById('roomMessageText');
-    if (messageEl && draft.message) messageEl.value = draft.message;
-    const kindEl = document.getElementById('roomMessageKind');
-    if (kindEl && ROOM_KIND_LABELS[draft.kind]) kindEl.value = draft.kind;
-    const assignEl = document.getElementById('roomAssignText');
-    if (assignEl && draft.assign) assignEl.value = draft.assign;
-    const targetEl = document.getElementById('roomAssignTarget');
-    if (targetEl) {
-      const options = targetEl.options ? [...targetEl.options] : [];
-      if (options.some((option) => option.value === draft.target && !option.disabled)) {
-        targetEl.value = draft.target;
-      }
-    }
   },
 
   _roomMessageHtml(message) {
@@ -368,11 +456,11 @@ Object.assign(CodemanApp.prototype, {
   // ─── Actions ────────────────────────────────────────────────
 
   async postRoomMessage() {
-    const room = this.workspaceRoom;
+    const room = this._roomForAction();
     if (!room) return;
-    const text = document.getElementById('roomMessageText')?.value.trim() || '';
+    const text = this._roomField('roomMessageText')?.value.trim() || '';
     if (!text) return;
-    const kind = document.getElementById('roomMessageKind')?.value || 'note';
+    const kind = this._roomField('roomMessageKind')?.value || 'note';
     const data = await this._apiJson(`/api/rooms/${encodeURIComponent(room.id)}/messages`, {
       method: 'POST',
       body: { text, kind },
@@ -381,17 +469,21 @@ Object.assign(CodemanApp.prototype, {
       this.showToast('The message could not be posted', 'error');
       return;
     }
-    await this.selectRoom(room.id);
-    const input = document.getElementById('roomMessageText');
+    if (this.activeRoomId === room.id) {
+      const draft = this.roomTabDrafts?.get?.(room.id);
+      if (draft) draft.message = '';
+    }
+    await this._reloadRoomAfterAction(room.id);
+    const input = this._roomField('roomMessageText');
     if (input) input.value = '';
   },
 
   async assignRoomBrief() {
-    const room = this.workspaceRoom;
+    const room = this._roomForAction();
     if (!room) return;
-    const text = document.getElementById('roomAssignText')?.value.trim() || '';
+    const text = this._roomField('roomAssignText')?.value.trim() || '';
     if (!text) return;
-    const target = document.getElementById('roomAssignTarget')?.value || '__all__';
+    const target = this._roomField('roomAssignTarget')?.value || '__all__';
     const body = target === '__all__' ? { text, all: true } : { text, sessionId: target };
     const data = await this._apiJson(`/api/rooms/${encodeURIComponent(room.id)}/assign`, {
       method: 'POST',
@@ -411,13 +503,17 @@ Object.assign(CodemanApp.prototype, {
     } else {
       this.showToast(`Assigned to ${delivered} member${delivered === 1 ? '' : 's'}`, 'success');
     }
-    await this.selectRoom(room.id);
-    const input = document.getElementById('roomAssignText');
+    if (this.activeRoomId === room.id) {
+      const draft = this.roomTabDrafts?.get?.(room.id);
+      if (draft) draft.assign = '';
+    }
+    await this._reloadRoomAfterAction(room.id);
+    const input = this._roomField('roomAssignText');
     if (input) input.value = '';
   },
 
   async exportRoom() {
-    const room = this.workspaceRoom;
+    const room = this._roomForAction();
     if (!room) return;
     try {
       const res = await fetch(`/api/rooms/${encodeURIComponent(room.id)}/export`, { method: 'POST' });
