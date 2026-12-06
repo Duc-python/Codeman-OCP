@@ -18,6 +18,8 @@
  * The Git panel re-renders every 15 s (and after every status refresh). Comments and the open diff
  * live in `_review`, so a re-render repaints them; an unsent comment lives in `_reviewDraft`, so
  * typing is not lost when the poll replaces the diff, and focus is put back on the composer.
+ * SSE `review:checkProgress` upserts a check batch by `runId` for the active session; the POST
+ * response remains the fallback, and a missed event is repaired by the GET when the panel opens.
  *
  * @mixin Extends CodemanApp.prototype via Object.assign
  * @dependency app.js (activeSessionId, sessions, $, _api, _apiJson, _renderGitStatusPanel)
@@ -232,6 +234,7 @@ Object.assign(CodemanApp.prototype, {
     if (!this._reviewCanUseGit()) {
       state.checksLoaded = true;
       state.checks = [];
+      state.checksBusy = false;
       state.checksError = this._reviewT('Not available for remote, Docker or adopted sessions');
       this._renderReviewToolbar();
       return;
@@ -242,8 +245,39 @@ Object.assign(CodemanApp.prototype, {
     if (data && Array.isArray(data.runs)) {
       state.checks = data.runs;
       state.checksError = null;
+      // The GET is the repair path for a missed SSE event and a dropped POST response: if no
+      // batch is running, a stale busy flag must not keep the button disabled.
+      if (!state.checks.some((run) => run.status === 'running')) state.checksBusy = false;
     } else {
       state.checksError = this._reviewT('Could not load checks.');
+    }
+    this._renderReviewToolbar();
+  },
+
+  /**
+   * SSE `review:checkProgress`: upsert one batch by runId for the active session. The event carries
+   * the same fields as GET /checks (never a working directory), and the POST response stays the
+   * authority for callers that wait. A final event also clears the POST's busy flag, so a dropped
+   * response still leaves the button usable; a missed event is repaired by the GET on panel open.
+   * Only the toolbar/results repaint: the open diff and an unsent composer are left alone.
+   */
+  _onReviewCheckProgress(event) {
+    const sessionId = event && typeof event.sessionId === 'string' ? event.sessionId : '';
+    const run = event?.run;
+    if (!sessionId || sessionId !== this.activeSessionId || !run || typeof run.runId !== 'string') return;
+    if (typeof run.sessionId === 'string' && run.sessionId !== sessionId) return;
+    const state = this._reviewSessionState();
+    if (!state) return;
+    const snapshot = { ...run, checks: Array.isArray(run.checks) ? run.checks : [] };
+    const index = state.checks.findIndex((entry) => entry.runId === snapshot.runId);
+    if (index === -1) state.checks.unshift(snapshot);
+    else state.checks[index] = snapshot;
+    state.checks.sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0));
+    state.checksLoaded = true;
+    state.checksError = null;
+    // A stale run's final event must not re-enable the button while a newer batch is still going.
+    if (snapshot.status !== 'running' && !state.checks.some((entry) => entry.status === 'running')) {
+      state.checksBusy = false;
     }
     this._renderReviewToolbar();
   },
@@ -1048,6 +1082,7 @@ Object.assign(CodemanApp.prototype, {
     const state = this._reviewSessionState();
     if (!state || state.checksBusy || !this._reviewCanUseGit()) return;
     if (state.checks.some((run) => run.status === 'running')) return;
+    const knownRunIds = new Set(state.checks.map((run) => run.runId));
     state.checksBusy = true;
     state.checksError = null;
     this._renderReviewToolbar();
@@ -1058,7 +1093,9 @@ Object.assign(CodemanApp.prototype, {
     if (this._review !== state) return;
     state.checksBusy = false;
     if (!result.ok) {
-      state.checksError = result.error || this._reviewT('Could not run checks.');
+      // The stream may already have delivered this batch (a dropped response is not a failed run).
+      const streamed = state.checks.some((run) => !knownRunIds.has(run.runId));
+      if (!streamed) state.checksError = result.error || this._reviewT('Could not run checks.');
     } else if (result.data && result.data.runId) {
       state.checks = [result.data, ...state.checks.filter((run) => run.runId !== result.data.runId)];
       state.checksLoaded = true;

@@ -189,6 +189,16 @@ export const WorkspaceTaskChanged = 'workspaceTask:changed' as const;
  */
 export const RoomChanged = 'room:changed' as const;
 
+// ─── Review ──────────────────────────────────────────────────────────────────
+
+/**
+ * A review check batch started, advanced to another check, or finished. Payload:
+ * `{ sessionId, run: CheckRun }`. The SSE bus is not owner-scoped, so the run carries only ids,
+ * names, commands, statuses and the bounded output tail — never a working-directory path. Clients
+ * upsert by `runId` for the active session and repair a missed event with GET /checks.
+ */
+export const ReviewCheckProgress = 'review:checkProgress' as const;
+
 // ─── Mux (tmux) ──────────────────────────────────────────────────────────────
 
 /** tmux session created. */
@@ -599,6 +609,9 @@ export const SseEvent = {
 
   // Control Room
   RoomChanged,
+
+  // Review
+  ReviewCheckProgress,
 
   // Mux
   MuxCreated,

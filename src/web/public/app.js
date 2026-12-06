@@ -278,6 +278,9 @@ const _SSE_HANDLER_MAP = [
   // Control Room (handler in rooms-ui.js)
   [SSE_EVENTS.ROOM_CHANGED, '_onRoomChanged'],
 
+  // Review checks (handler in review-ui.js)
+  [SSE_EVENTS.REVIEW_CHECK_PROGRESS, '_onReviewCheckProgress'],
+
   // Subagents (Claude Code background agents)
   [SSE_EVENTS.SUBAGENT_DISCOVERED, '_onSubagentDiscovered'],
   [SSE_EVENTS.SUBAGENT_UPDATED, '_onSubagentUpdated'],

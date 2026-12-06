@@ -1590,7 +1590,9 @@ export class WebServer extends EventEmitter {
     registerRebootRestoreRoutes(this.app, ctx);
     registerReadMyMindRoutes(this.app, ctx);
     registerGitStatusRoutes(this.app, ctx);
-    registerReviewRoutes(this.app, ctx);
+    registerReviewRoutes(this.app, ctx, {
+      onCheckProgress: (sessionId, run) => this.broadcast(SseEvent.ReviewCheckProgress, { sessionId, run }),
+    });
     registerEditHistoryRoutes(this.app, ctx, this.editHistorySync);
     // Git fetch on an interval: this is only the wake-up, the scheduler itself decides what is due. Off in
     // tests for the same reason as the polls below: a test drives `tick()` directly instead of waiting on

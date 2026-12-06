@@ -13,6 +13,8 @@
  *   400, never an empty prompt typed into the pane.
  * - `gh` is optional. A missing/unauth CLI answers 200 with `ok:false` and the exact command to copy.
  * - Checks require `confirm: true`; without it nothing is executed, including auto-detected scripts.
+ * - Live check progress is an optional callback (`onCheckProgress`), not a WebServer import: the
+ *   server wires it to SSE, and the POST response remains the final run for callers that wait.
  * - PR and checks are refused for remote, Docker and adopted sessions: gh/commands here would run on
  *   the host against a workspace those sessions do not own.
  *
@@ -45,6 +47,7 @@ import {
   MAX_CHECKS_PER_BATCH,
   CheckRunner,
   detectChecks,
+  type CheckRun,
   type CheckSpec,
 } from '../../review-checks.js';
 import { ApiErrorCode, createErrorResponse, getErrorMessage, type ApiResponse } from '../../types.js';
@@ -61,6 +64,11 @@ export interface ReviewRouteDeps {
   sendInput?: (session: Session, text: string) => Promise<boolean>;
   /** Injected in unit tests; the production default spawns `gh` with an argv array. */
   runner?: CommandRunner;
+  /**
+   * Live check progress. The server wires this to the SSE bus; the route module stays unaware of
+   * WebServer. Called with cloned snapshots only, and never for a batch the caller did not start.
+   */
+  onCheckProgress?: (sessionId: string, run: CheckRun) => void;
 }
 
 const CreateReviewCommentSchema = z.object({
@@ -342,7 +350,11 @@ export function registerReviewRoutes(app: FastifyInstance, ctx: SessionPort, dep
         );
       }
     }
-    const run = await checks.run(id, session.workingDir, specs, { timeoutMs: body.timeoutMs });
+    const onProgress = deps.onCheckProgress;
+    const run = await checks.run(id, session.workingDir, specs, {
+      timeoutMs: body.timeoutMs,
+      ...(onProgress ? { onProgress: (snapshot: CheckRun) => onProgress(id, snapshot) } : {}),
+    });
     return { success: true, data: run };
   });
 

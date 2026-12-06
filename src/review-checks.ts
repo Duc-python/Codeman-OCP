@@ -15,6 +15,8 @@
  *   not just the shell, so a test runner's children cannot outlive the check.
  * - **Cancel is a state, not an exception.** The POST resolves with the batch, marking the running
  *   and remaining checks `cancelled`.
+ * - **Progress is a clone.** `RunChecksOptions.onProgress` receives cloned snapshots, never the
+ *   mutable internal batch, and a throwing listener cannot fail the run.
  *
  * @module review-checks
  */
@@ -76,6 +78,12 @@ interface ActiveRun {
 export interface RunChecksOptions {
   timeoutMs?: number;
   env?: NodeJS.ProcessEnv;
+  /**
+   * Called with a CLONE of the batch at the start, when each check starts and finishes, and once
+   * with the final status. Best-effort: a throwing listener never fails the checks. Absent means
+   * exactly the old behavior.
+   */
+  onProgress?: (snapshot: CheckRun) => void;
 }
 
 /** Kill a detached shell's whole process group; fall back to the child on Windows or ESRCH. */
@@ -199,7 +207,17 @@ export class CheckRunner {
     };
     const entry: ActiveRun = { run, cancelled: false, child: null };
     this.active.set(run.runId, entry);
+    // Every listener sees a clone: the internal batch keeps mutating while the run is live.
+    const emit = (): void => {
+      if (!options.onProgress) return;
+      try {
+        options.onProgress(cloneRun(run));
+      } catch {
+        /* progress is best-effort; a bad listener must not fail the checks */
+      }
+    };
     try {
+      emit();
       for (const spec of specs) {
         const startedAt = Date.now();
         const result: CheckResult = {
@@ -212,9 +230,11 @@ export class CheckRunner {
           outputTail: '',
         };
         run.checks.push(result);
+        emit();
         if (entry.cancelled) {
           result.status = 'cancelled';
           result.finishedAt = Date.now();
+          emit();
           continue;
         }
         const outcome = await runOne(
@@ -230,6 +250,7 @@ export class CheckRunner {
         Object.assign(result, outcome);
         // A cancel that arrived in the same tick as the close still wins for the batch status.
         if (entry.cancelled && result.status === 'passed') result.status = 'cancelled';
+        emit();
       }
       run.status = entry.cancelled
         ? 'cancelled'
@@ -237,6 +258,7 @@ export class CheckRunner {
           ? 'passed'
           : 'failed';
       run.finishedAt = Date.now();
+      emit();
       return this.finish(entry);
     } finally {
       entry.child = null;
