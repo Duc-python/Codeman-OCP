@@ -1294,11 +1294,20 @@ type InboxPostOutcome =
  * The nudge is best-effort: the message is already durable, so a wake that cannot be
  * delivered is reported in the result instead of failing the post.
  */
-async function postToInbox(deps: AgentDeps, targetId: string, text: string, wake: boolean): Promise<InboxPostOutcome> {
+async function postToInbox(
+  deps: AgentDeps,
+  targetId: string,
+  text: string,
+  wake: boolean,
+  options: { report?: boolean } = {}
+): Promise<InboxPostOutcome> {
   const res = await deps.request(deps.ctx, {
     method: 'POST',
     path: `/api/v1/sessions/${encodeURIComponent(targetId)}/inbox`,
     body: { text },
+    // Marks a real report (not `post --wake`): the server mirrors it into every
+    // Control Room the reporting session belongs to. The text itself is unchanged.
+    ...(options.report ? { headers: { 'X-Codeman-Agent-Report': '1' } } : {}),
   });
   // 409 = the receiver's inbox is full; nothing was stored. Passed through as an error.
   if (!res.json?.success) return { ok: false, message: describeFailure(res) };
@@ -1414,7 +1423,7 @@ export async function agentReport(deps: AgentDeps, options: ReportOptions): Prom
     return fail(deps, `refusing: ${target.id.slice(0, 8)} is me — report to the lead, not yourself`, EXIT.refused);
   }
   const wake = options.wake !== false;
-  const posted = await postToInbox(deps, target.id, options.text, wake);
+  const posted = await postToInbox(deps, target.id, options.text, wake, { report: true });
   if (!posted.ok) return fail(deps, posted.message);
   const data = posted.data;
   if (deps.json) {

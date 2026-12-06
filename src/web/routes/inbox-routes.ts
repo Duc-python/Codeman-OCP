@@ -25,6 +25,11 @@
  *   `parked` per session the caller can see. Counts only, never text, and kept out of
  *   `toState()` so a post does not fan out a `session:updated` to every browser.
  *
+ * A post carrying `X-Codeman-Agent-Report: 1` (set by `codeman agent report`) is
+ * also mirrored into every Control Room the reporting session belongs to; ordinary
+ * mail is not. The mirror runs after the inbox write and before the wake, so a room
+ * member's result is visible without changing the inbox contract.
+ *
  * Nothing here writes to a pane.
  *
  * @module web/routes/inbox-routes
@@ -89,6 +94,12 @@ export function registerInboxRoutes(app: FastifyInstance, ctx: SessionPort): voi
             `Inbox of ${id} is full (${MAX_INBOX_BYTES} bytes of pending text). Nothing was stored; the receiver has to ack before more can be posted.`
           );
       }
+    }
+    // A report (`codeman agent report`) is also a room result when the reporter is
+    // a room member. The header is set only by the report verb; wake/auto-report
+    // behavior below is unchanged. An ordinary post never mirrors.
+    if (req.headers['x-codeman-agent-report'] === '1' && from) {
+      ctx.mirrorReportToRooms?.(from, text);
     }
     // After the store, so a parked reader that wakes finds the message.
     sessionWaits.notifyInbox(id);

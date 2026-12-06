@@ -25,6 +25,14 @@ import { MIN_MATCH_LENGTH, MAX_MATCH_LENGTH } from '../config/agent-wait.js';
 import { MAX_WAKE_MACS } from '../config/remote-wake-limits.js';
 import { MAX_INPUT_LENGTH } from '../config/terminal-limits.js';
 import { MAX_MESSAGE_BYTES } from './agent-inbox.js';
+import {
+  MAX_ROOM_MEMBERS,
+  MAX_ROOM_MESSAGE_BYTES,
+  MAX_ROOM_MESSAGES,
+  MAX_ROOM_NAME_LENGTH,
+  ROOM_ASSIGNMENT_MAX_BYTES,
+  ROOM_MESSAGE_KINDS,
+} from '../rooms.js';
 import { enabledCliIds, enabledClis } from '../config/cli-registry/registry.js';
 import { isOpenCodeOnly } from '../opencode-only.js';
 import type { SessionMode } from '../types.js';
@@ -2068,6 +2076,52 @@ export const InboxReadQuerySchema = z.object({
 export const InboxAckSchema = z
   .object({
     ids: z.array(z.string().min(1).max(64)).min(1).max(200),
+  })
+  .strict();
+
+// ========== Control Room Routes ==========
+
+/** Body for `POST /api/rooms`. Members are resolved against live sessions by the route. */
+export const RoomCreateSchema = z
+  .object({
+    name: z.string().trim().min(1, 'name must not be empty').max(MAX_ROOM_NAME_LENGTH),
+    taskId: z.string().trim().min(1).max(100).optional(),
+    memberSessionIds: z.array(z.string().min(1).max(100)).max(MAX_ROOM_MEMBERS).optional(),
+  })
+  .strict();
+
+/**
+ * Body for `POST /api/rooms/:id/messages`. As with the inbox, the byte cap is the
+ * store's in UTF-8; this outer fence is 4× that in characters (a character is at
+ * most 4 bytes), so an over-size message gets the store's answer.
+ */
+export const RoomMessagePostSchema = z
+  .object({
+    text: z
+      .string()
+      .min(1, 'text must not be empty')
+      .max(4 * MAX_ROOM_MESSAGE_BYTES),
+    kind: z.enum(ROOM_MESSAGE_KINDS).optional(),
+    taskId: z.string().trim().min(1).max(100).optional(),
+  })
+  .strict();
+
+/** Query for `GET /api/rooms/:id/messages`. `wait` is clamped like the inbox wait. */
+export const RoomMessagesQuerySchema = z.object({
+  since: z.string().min(1).max(100).optional(),
+  limit: z.coerce.number().int().min(1).max(MAX_ROOM_MESSAGES).optional(),
+  wait: z.coerce.number().int().positive().optional(),
+});
+
+/** Body for `POST /api/rooms/:id/assign`: one member, or every member with `all`. */
+export const RoomAssignSchema = z
+  .object({
+    text: z
+      .string()
+      .min(1, 'text must not be empty')
+      .max(4 * ROOM_ASSIGNMENT_MAX_BYTES),
+    sessionId: z.string().min(1).max(100).optional(),
+    all: z.boolean().optional(),
   })
   .strict();
 

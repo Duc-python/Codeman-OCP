@@ -10,6 +10,7 @@
 import { vi } from 'vitest';
 import { MockSession, createMockSession } from './mock-session.js';
 import { resolveTerminalHistoryConfig } from '../../src/config/terminal-history.js';
+import { RoomStore } from '../../src/rooms.js';
 
 /**
  * Creates a mock context that satisfies all port interfaces.
@@ -33,6 +34,8 @@ export function createMockRouteContext(options?: {
   return {
     // -- SessionPort --
     sessions,
+    // -- RoomPort --
+    rooms: new RoomStore(),
     addSession: vi.fn(async (s: MockSession) => {
       sessions.set(s.id, s);
     }),
@@ -69,6 +72,7 @@ export function createMockRouteContext(options?: {
     // on SessionPort, but the real route context always binds it, so the shared mock must
     // carry it too (test/mocks/mock-route-context-completeness.test.ts).
     wakeInboxForSession: vi.fn(),
+    mirrorReportToRooms: vi.fn(),
     setupSessionListeners: vi.fn(async () => {}),
     persistSessionState: vi.fn(),
     persistSessionStateNow: vi.fn(),

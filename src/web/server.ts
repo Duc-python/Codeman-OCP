@@ -131,6 +131,8 @@ import { sessionWaits } from './session-wait-registry.js';
 import { intentStore } from '../intent-store.js';
 import { agentInbox } from './agent-inbox.js';
 import { agentInboxPersistence } from './agent-inbox-persistence.js';
+import { RoomStore } from '../rooms.js';
+import { RoomPersistence } from '../room-store.js';
 import { InboxWakeService } from './agent-inbox-wake.js';
 import { AutoReportService } from './agent-auto-report.js';
 import { AutoReportPersistence } from './agent-auto-report-persistence.js';
@@ -236,6 +238,7 @@ import {
   registerHookEventRoutes,
   registerApprovalRoutes,
   registerInboxRoutes,
+  registerRoomRoutes,
   registerRebootRestoreRoutes,
   registerReadMyMindRoutes,
   registerGitStatusRoutes,
@@ -577,6 +580,10 @@ export class WebServer extends EventEmitter {
    */
   private readonly autoReport: AutoReportService;
 
+  /** Control Room store and its durable snapshot (always in-memory in test mode). */
+  private readonly roomStore: RoomStore;
+  private readonly roomPersistence: RoomPersistence;
+
   /** Build the service in the constructor, after `testMode` is known. */
   private createAutoReport(testMode: boolean): AutoReportService {
     return new AutoReportService({
@@ -618,6 +625,9 @@ export class WebServer extends EventEmitter {
         // The same post-trigger the inbox route fires: a parent parked on
         // `GET …/inbox?wait` must be released by this report, not left until timeout.
         if (result.ok) sessionWaits.notifyInbox(parentId);
+        // A room member's auto-report is a room result in addition to the parent's
+        // mail. Non-members report nowhere, so the ordinary child loop is unchanged.
+        if (result.ok) this.roomStore.mirrorReport(fromId, text);
         return result;
       },
       wakeInbox: (parentId) => {
@@ -763,6 +773,8 @@ export class WebServer extends EventEmitter {
     // Normalize so callers may pass raw operator input; '' == mounted at root.
     this.basePath = normalizeBasePath(basePath || process.env.CODEMAN_BASE_URL);
     this.testMode = testMode;
+    this.roomStore = new RoomStore();
+    this.roomPersistence = new RoomPersistence(this.roomStore);
     this.autoReport = this.createAutoReport(testMode);
     this.allowUnauthenticatedNetwork =
       allowUnauthenticatedNetwork || isExplicitlyEnabled(process.env.CODEMAN_ALLOW_UNAUTHENTICATED_NETWORK);
@@ -1103,6 +1115,11 @@ export class WebServer extends EventEmitter {
       discardPartiallyBuiltSession: this.discardPartiallyBuiltSession.bind(this),
       getSessionStateWithRespawn: this.getSessionStateWithRespawn.bind(this),
       wakeInboxForSession: this.wakeInboxForSession.bind(this),
+      mirrorReportToRooms: (fromSessionId: string, text: string) => {
+        this.roomStore.mirrorReport(fromSessionId, text);
+      },
+      // RoomPort
+      rooms: this.roomStore,
       // EventPort
       broadcast: this.broadcast.bind(this),
       sendPushNotifications: this.sendPushNotifications.bind(this),
@@ -1517,6 +1534,7 @@ export class WebServer extends EventEmitter {
     registerHookEventRoutes(this.app, ctx);
     registerApprovalRoutes(this.app, ctx);
     registerInboxRoutes(this.app, ctx);
+    registerRoomRoutes(this.app, ctx);
     registerRebootRestoreRoutes(this.app, ctx);
     registerReadMyMindRoutes(this.app, ctx);
     registerGitStatusRoutes(this.app, ctx);
@@ -3680,6 +3698,8 @@ export class WebServer extends EventEmitter {
       // route can answer. Pruned against the restored sessions in finalizeRestoredState.
       const restoredMail = agentInboxPersistence.load(await this.getAgentInboxPersistEnabled());
       if (restoredMail > 0) console.log(`[AgentInbox] restored ${restoredMail} pending message(s)`);
+      const restoredRooms = this.roomPersistence.load(true);
+      if (restoredRooms > 0) console.log(`[Rooms] restored ${restoredRooms} room(s)`);
       const restored = await this.restoreMuxSessions();
       await this.finalizeRestoredState(restored);
       void this.discordBridge
@@ -4939,6 +4959,7 @@ export class WebServer extends EventEmitter {
     // unref'd (an unref'd timer can let the process exit mid-wait and strand the
     // response), so without this a 10-minute wait holds shutdown open.
     sessionWaits.cancelEverything();
+    this.roomStore.cancelWaiters();
     approvalInbox.stop();
     this.keepWarmService.stop();
     // Stops the fetch sweep from starting another run while the server is closing; a git process already
@@ -4947,6 +4968,7 @@ export class WebServer extends EventEmitter {
     // A post within the debounce window before shutdown would otherwise not reach disk.
     // Flushed again after `app.close()` below, for a post that lands in between.
     agentInboxPersistence.flush();
+    this.roomPersistence.flush();
     // Same reason as `cancelEverything` above: an in-flight wake is awaited by a request,
     // and `app.close()` (at the end of this method) does not abort in-flight requests,
     // so without this a restart during a wake waits out the readiness poll.
@@ -5107,6 +5129,7 @@ export class WebServer extends EventEmitter {
       // The routes answer until `app.close()` returns, so a post after the flush above
       // would otherwise sit in an unref'd debounce timer and never reach disk.
       agentInboxPersistence.flush();
+      this.roomPersistence.flush();
     }
   }
 }

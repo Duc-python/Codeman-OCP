@@ -21,6 +21,7 @@ import { assertValidBasePath } from './config/base-path.js';
 import { agentSkillDir, agentSkillDirFor, CLAUDE_AGENT_SKILL_DIR } from './config/agent-skill-paths.js';
 import type { AgentSkillApplyResult } from './hooks-config.js';
 import { registerAgentCommands } from './cli-agent-commands.js';
+import { registerRoomCommands } from './cli-room-commands.js';
 import { registerHistoryCommands } from './cli-history.js';
 import type { AgentSkillDir } from './config/cli-registry/types.js';
 import { getErrorMessage } from './types.js';
@@ -340,6 +341,7 @@ skillCmd
 // ============ Agent Commands (session-to-session, any CLI mode) ============
 
 registerAgentCommands(program);
+registerRoomCommands(program);
 registerHistoryCommands(program);
 
 // ============ MCP server (any MCP client drives Codeman) ============

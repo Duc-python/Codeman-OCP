@@ -23,6 +23,14 @@ export interface SessionPort {
    */
   wakeInboxForSession?(session: Session): void;
   /**
+   * Mirror an agent report into every Control Room the reporting session belongs
+   * to. Called only for a report (`X-Codeman-Agent-Report` on the inbox POST, or
+   * the auto-report service's own write), never for ordinary inbox mail, so a
+   * room gets a `result` message in addition to the lead's inbox. Absent in a
+   * bare test context or a server without rooms.
+   */
+  mirrorReportToRooms?(fromSessionId: string, text: string): void;
+  /**
    * Register a created session with the owner's tab layout. `placement.tabGroupId`
    * puts it at the end of that group in the same layout write (ignored when the
    * group is not in the owner's layout); without one (and without a parent that
