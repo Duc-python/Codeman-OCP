@@ -664,6 +664,22 @@
           <button class="btn-icon-sm" onclick="app.closeGitStatusPanel()" title="Close" aria-label="Close git status">&times;</button>
         </div>
       </div>
+      <!-- Review editor toolbar (review-ui.js): comments, send-to-agent, draft PR and checks. -->
+      <div class="review-toolbar" id="reviewToolbar" role="group" aria-label="Review editor" hidden>
+        <div class="review-toolbar-main">
+          <label class="review-filter" title="Hide resolved review comments in the diff">
+            <input type="checkbox" id="reviewUnresolvedOnly" onchange="app.setReviewUnresolvedOnly(this.checked)">
+            <span>Unresolved only</span>
+          </label>
+          <span class="review-count" id="reviewCount" data-i18n-skip></span>
+          <button type="button" class="btn-toolbar btn-sm" id="reviewSendBtn" onclick="app.sendReview()" title="Send the selected unresolved review comments to the agent" aria-label="Send the selected unresolved review comments to the agent">Send review</button>
+          <button type="button" class="btn-toolbar btn-sm" id="reviewPrBtn" onclick="app.createDraftPr()" title="Create a draft pull request from this session" aria-label="Create a draft pull request from this session">Draft PR</button>
+          <button type="button" class="btn-toolbar btn-sm" id="reviewChecksBtn" onclick="app.runReviewChecks()" title="Run the repository's test, lint, build and typecheck scripts" aria-label="Run the repository's test, lint, build and typecheck scripts">Run checks</button>
+        </div>
+        <div class="review-toolbar-status" id="reviewToolbarStatus" data-i18n-skip role="status"></div>
+        <div class="review-pr-result" id="reviewPrResult" data-i18n-skip hidden></div>
+        <div class="review-checks-result" id="reviewChecksResult" data-i18n-skip hidden></div>
+      </div>
       <div class="git-status-body" id="gitStatusBody" data-i18n-skip></div>
       <div class="git-status-footer" id="gitStatusFooter" data-i18n-skip></div>
     </div>
@@ -4844,6 +4860,7 @@
   <script defer src="home-sessions.js"></script>
   <script defer src="foreign-sessions.js"></script>
   <script defer src="git-status-ui.js"></script>
+  <script defer src="review-ui.js"></script>
   <script defer src="edit-history-ui.js"></script>
   <script defer src="local-model-ui.js"></script>
   <script defer src="chat-view.js"></script>

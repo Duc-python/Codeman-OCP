@@ -94,7 +94,10 @@ Object.assign(CodemanApp.prototype, {
       // The active session changed (or the first one opened): show nothing stale, read now.
       this._gitStatus = null;
       this._renderGitStatusButton();
-      if (this._isGitStatusPanelOpen()) this._renderGitStatusPanel(); // not the previous repo's files
+      if (this._isGitStatusPanelOpen()) {
+        this._renderGitStatusPanel(); // not the previous repo's files
+        this.loadReviewPanelState?.()?.catch?.(() => {}); // nor the previous session's review
+      }
       this.refreshGitStatus();
       return;
     }
@@ -250,10 +253,12 @@ Object.assign(CodemanApp.prototype, {
     this._ensureGitStatusPanelDrag();
     this._renderGitStatusPanel();
     this.refreshGitStatus({ fresh: true }); // the click should show what is true now, not what was true 14s ago
+    this.loadReviewPanelState?.()?.catch?.(() => {}); // comments, the PR and the last check run, once per open
   },
 
   closeGitStatusPanel() {
     this._gitDiffView = null;
+    this._reviewDraft = null;
     const panel = this.$('gitStatusPanel');
     if (panel) {
       panel.classList.remove('visible');
@@ -387,6 +392,8 @@ Object.assign(CodemanApp.prototype, {
     const head = this.$('gitStatusBranch');
     const foot = this.$('gitStatusFooter');
     if (!body) return;
+    // The review toolbar lives beside the body: keep its counts and buttons in step with the panel.
+    this._renderReviewToolbar?.();
     const overview = this._currentGitStatus();
     const el = (tag, cls, text) => this._gitEl(tag, cls, text);
     this._renderGitFetchButton();
@@ -680,6 +687,13 @@ Object.assign(CodemanApp.prototype, {
     if (displayName) name.title = f.path;
     row.append(name);
     if (f.origPath) row.append(el('span', 'git-status-orig', `← ${f.origPath}`));
+    // Review comments on this file (review-ui.js); zero when the session has none.
+    const reviewCount = this._reviewFileCommentCount?.(f, data) ?? 0;
+    if (reviewCount) {
+      const comments = el('span', 'review-file-count', String(reviewCount));
+      comments.title = this._reviewFileBadgeTitle?.(reviewCount) ?? '';
+      row.append(comments);
+    }
 
     // An untracked folder has no single diff; every other row opens its changes.
     if (!f.path.endsWith('/') && data.repoRoot) {
@@ -707,6 +721,7 @@ Object.assign(CodemanApp.prototype, {
     if (!sessionId) return;
     const view = { sessionId, repoRoot, file, letter, state: 'loading' };
     this._gitDiffView = view;
+    this._reviewPrepareDiff?.(view);
     this._renderGitStatusPanel();
     const qs = new URLSearchParams({
       repo: repoRoot,
@@ -741,6 +756,8 @@ Object.assign(CodemanApp.prototype, {
 
   _renderGitDiffView(body, view) {
     const el = (tag, cls, text) => this._gitEl(tag, cls, text);
+    // The composer is about to be replaced: remember that it had focus so review-ui can put it back.
+    this._reviewPreserveFocus?.();
     body.replaceChildren();
     const bar = el('div', 'git-diff-bar');
     const back = el('button', 'btn-toolbar btn-sm', '← Back');
@@ -770,25 +787,30 @@ Object.assign(CodemanApp.prototype, {
     }
     const { diff, truncated, binary } = view.result;
     if (binary) body.append(el('div', 'git-status-note', 'This is a binary file; there is no text diff to show.'));
-    if (!diff.trim()) {
-      if (!binary) body.append(el('div', 'git-status-empty', 'No textual changes (the file may differ only in mode).'));
-      return;
+    if (!diff.trim() && !binary) {
+      body.append(el('div', 'git-status-empty', 'No textual changes (the file may differ only in mode).'));
     }
-    const pre = el('pre', 'git-diff');
-    const frag = document.createDocumentFragment();
-    for (const line of diff.split('\n')) {
-      let cls = 'git-diff-line';
-      if (line.startsWith('@@')) cls += ' git-diff-line--hunk';
-      else if (
-        /^(diff --git|index |--- |\+\+\+ |new file|deleted file|similarity|rename |old mode|new mode)/.test(line)
-      )
-        cls += ' git-diff-line--meta';
-      else if (line.startsWith('+')) cls += ' git-diff-line--add';
-      else if (line.startsWith('-')) cls += ' git-diff-line--del';
-      frag.append(el('span', cls, line + '\n'));
+    // review-ui.js paints the gutter, threads and composer; the plain <pre> is the fallback only
+    // if that module did not load.
+    if (this._reviewRenderDiffContent) {
+      this._reviewRenderDiffContent(body, view);
+    } else if (diff.trim()) {
+      const pre = el('pre', 'git-diff');
+      const frag = document.createDocumentFragment();
+      for (const line of diff.split('\n')) {
+        let cls = 'git-diff-line';
+        if (line.startsWith('@@')) cls += ' git-diff-line--hunk';
+        else if (
+          /^(diff --git|index |--- |\+\+\+ |new file|deleted file|similarity|rename |old mode|new mode)/.test(line)
+        )
+          cls += ' git-diff-line--meta';
+        else if (line.startsWith('+')) cls += ' git-diff-line--add';
+        else if (line.startsWith('-')) cls += ' git-diff-line--del';
+        frag.append(el('span', cls, line + '\n'));
+      }
+      pre.append(frag);
+      body.append(pre);
     }
-    pre.append(frag);
-    body.append(pre);
     if (truncated) body.append(el('div', 'git-status-more', 'Diff cut short: it is larger than the viewer shows.'));
   },
 
