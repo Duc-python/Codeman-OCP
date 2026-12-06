@@ -58,6 +58,10 @@ function loadRoomsUi() {
     'roomNameInput',
     'roomMemberList',
     'roomCreateError',
+    'roomAssignTarget',
+    'roomAssignText',
+    'roomMessageText',
+    'roomMessageKind',
   ]) {
     elements[id] = new FakeElement();
   }
@@ -203,5 +207,28 @@ describe('rooms UI', () => {
     expect(elements.workspaceRoomsPane.hidden).toBe(true);
     expect(elements.newTaskBtn.hidden).toBe(false);
     expect(elements.newRoomBtn.hidden).toBe(true);
+  });
+
+  it('reports only delivered members after an assignment, not failed ones', async () => {
+    const { app, elements } = loadRoomsUi();
+    const toasts: Array<[string, string]> = [];
+    app.workspaceRoom = room;
+    elements.roomAssignText.value = 'Review the timeout change';
+    elements.roomAssignTarget.value = '__all__';
+    (app as unknown as { showToast: (message: string, kind: string) => void }).showToast = (message, kind) => {
+      toasts.push([message, kind]);
+    };
+    (app as unknown as { _apiJson: () => Promise<unknown> })._apiJson = async () => ({
+      assigned: [
+        { sessionId: 's1', posted: true, sent: true },
+        { sessionId: 's2', posted: true, sent: false },
+        { sessionId: 's3', posted: false, sent: false, error: 'the session is not live' },
+      ],
+    });
+    (app as unknown as { selectRoom: () => Promise<void> }).selectRoom = async () => undefined;
+
+    await (app as unknown as { assignRoomBrief: () => Promise<void> }).assignRoomBrief();
+    expect(toasts).toEqual([['Assigned to 2 members, 1 failed', 'warning']]);
+    expect(elements.roomAssignText.value).toBe('');
   });
 });

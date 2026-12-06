@@ -71,7 +71,13 @@ Object.assign(CodemanApp.prototype, {
     if (!list) return;
     const rooms = Array.isArray(this.rooms) ? this.rooms : [];
     const search = (document.getElementById('roomsSearch')?.value || '').trim().toLowerCase();
-    const visible = rooms.filter((room) => !search || room.name.toLowerCase().includes(search));
+    const visible = rooms.filter(
+      (room) =>
+        !search ||
+        String(room.name || '')
+          .toLowerCase()
+          .includes(search)
+    );
     if (!rooms.length) {
       list.innerHTML = '<div class="tasks-empty">No rooms yet. New Room gathers sessions around one goal.</div>';
       return;
@@ -155,8 +161,22 @@ Object.assign(CodemanApp.prototype, {
     const room = this.workspaceRoom;
     if (!room) {
       el.innerHTML = '<div class="tasks-empty">Select a room, or create one with New Room.</div>';
+      this._renderedRoomId = null;
       return;
     }
+    // Keep an in-progress draft across poll-driven re-renders of the same room. A
+    // new message can repaint the pane while the user is mid-sentence elsewhere on
+    // the page; switching rooms deliberately starts clean.
+    const sameRoom = this._renderedRoomId === room.id;
+    const draft = sameRoom
+      ? {
+          message: document.getElementById('roomMessageText')?.value || '',
+          kind: document.getElementById('roomMessageKind')?.value || 'note',
+          target: document.getElementById('roomAssignTarget')?.value || '__all__',
+          assign: document.getElementById('roomAssignText')?.value || '',
+        }
+      : null;
+    this._renderedRoomId = room.id;
     const members = Array.isArray(room.members) ? room.members : [];
     const messages = Array.isArray(room.messages) ? room.messages : [];
     const roster = members
@@ -214,6 +234,20 @@ Object.assign(CodemanApp.prototype, {
         </div>
       </div>
     `;
+    if (!draft) return;
+    const messageEl = document.getElementById('roomMessageText');
+    if (messageEl && draft.message) messageEl.value = draft.message;
+    const kindEl = document.getElementById('roomMessageKind');
+    if (kindEl && ROOM_KIND_LABELS[draft.kind]) kindEl.value = draft.kind;
+    const assignEl = document.getElementById('roomAssignText');
+    if (assignEl && draft.assign) assignEl.value = draft.assign;
+    const targetEl = document.getElementById('roomAssignTarget');
+    if (targetEl) {
+      const options = targetEl.options ? [...targetEl.options] : [];
+      if (options.some((option) => option.value === draft.target && !option.disabled)) {
+        targetEl.value = draft.target;
+      }
+    }
   },
 
   _roomMessageHtml(message) {
@@ -332,8 +366,16 @@ Object.assign(CodemanApp.prototype, {
       this.showToast('The assignment could not be delivered', 'error');
       return;
     }
-    const count = Array.isArray(data.assigned) ? data.assigned.length : 0;
-    this.showToast(`Assigned to ${count} member${count === 1 ? '' : 's'}`, 'success');
+    const results = Array.isArray(data.assigned) ? data.assigned : [];
+    const delivered = results.filter((entry) => entry.posted).length;
+    const failed = results.length - delivered;
+    if (!delivered) {
+      this.showToast(`No member could be assigned (${failed || 1} failed)`, 'warning');
+    } else if (failed) {
+      this.showToast(`Assigned to ${delivered} member${delivered === 1 ? '' : 's'}, ${failed} failed`, 'warning');
+    } else {
+      this.showToast(`Assigned to ${delivered} member${delivered === 1 ? '' : 's'}`, 'success');
+    }
     await this.selectRoom(room.id);
     const input = document.getElementById('roomAssignText');
     if (input) input.value = '';

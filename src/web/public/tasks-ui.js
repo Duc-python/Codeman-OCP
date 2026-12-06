@@ -46,7 +46,8 @@ Object.assign(CodemanApp.prototype, {
     }
     await this.showWorkspaceTab?.(this.workspaceTab === 'rooms' ? 'rooms' : 'tasks');
     await this._loadTasks();
-    document.getElementById('tasksSearch')?.focus();
+    const focusId = this.workspaceTab === 'rooms' ? 'roomsSearch' : 'tasksSearch';
+    document.getElementById(focusId)?.focus();
   },
 
   closeTasks() {
