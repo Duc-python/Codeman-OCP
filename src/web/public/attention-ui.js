@@ -62,6 +62,7 @@ Object.assign(CodemanApp.prototype, {
   _onAttentionItem(item) {
     if (!item || !item.id) return;
     this._attentionUpsert(item);
+    this._onTaskAttentionEvent?.(item);
     // New items also change the unread count, which the event alone cannot know
     // (another device may have read it already); one cheap refresh settles it.
     void this._refreshAttention();
@@ -70,6 +71,7 @@ Object.assign(CodemanApp.prototype, {
   _onAttentionUpdated(item) {
     if (!item || !item.id) return;
     this._attentionUpsert(item);
+    this._onTaskAttentionEvent?.(item);
     this.renderAttention();
   },
 

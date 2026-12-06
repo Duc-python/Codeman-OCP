@@ -159,6 +159,85 @@ Object.assign(CodemanApp.prototype, {
     this.workspaceTaskSessions = Array.isArray(data.sessions) ? data.sessions : [];
     this.renderTasks();
     this.renderTaskDetail();
+    void this._loadTaskActivity(id);
+  },
+
+  /** The last few attention items for the selected task (Wave 8 task-level feed). */
+  async _loadTaskActivity(taskId) {
+    if (!taskId) return;
+    this.workspaceTaskAttention = { taskId, items: [], loading: true };
+    this.renderTaskActivity();
+    const data = await this._apiJson(`/api/attention?taskId=${encodeURIComponent(taskId)}&limit=5&all=1`);
+    if (this.workspaceTaskDetail?.id !== taskId) return;
+    this.workspaceTaskAttention = {
+      taskId,
+      items: Array.isArray(data?.items) ? data.items : [],
+      error: !data,
+    };
+    this.renderTaskActivity();
+  },
+
+  renderTaskActivity() {
+    const el = document.getElementById('taskActivity');
+    if (!el) return;
+    const task = this.workspaceTaskDetail;
+    if (!task) {
+      el.innerHTML = '';
+      return;
+    }
+    const state = this.workspaceTaskAttention;
+    if (!state || state.taskId !== task.id || state.loading) {
+      el.innerHTML = '<div class="task-muted">Loading activity&hellip;</div>';
+      return;
+    }
+    if (state.error) {
+      el.innerHTML = '<div class="task-muted">Could not load activity.</div>';
+      return;
+    }
+    const items = Array.isArray(state.items) ? state.items : [];
+    if (!items.length) {
+      el.innerHTML = '<div class="task-muted">No activity yet.</div>';
+      return;
+    }
+    el.innerHTML = items
+      .map((item) => {
+        const unread = !item.readAt;
+        return (
+          `<button type="button" class="task-activity-item${unread ? ' unread' : ''}" onclick="app.openTaskAttention('${escapeHtml(item.id)}')">` +
+          `<span class="task-activity-dot${unread ? ' unread' : ''}" aria-hidden="true"></span>` +
+          `<span class="task-activity-body">` +
+          `<span class="task-activity-title">${escapeHtml(item.title || item.kind || 'Attention')}</span>` +
+          (item.summary
+            ? `<span class="task-activity-summary" data-i18n-skip>${escapeHtml(item.summary)}</span>`
+            : '') +
+          `</span>` +
+          `<span class="task-activity-time" data-i18n-skip>${escapeHtml(this._taskAge(item.createdAt))}</span>` +
+          `</button>`
+        );
+      })
+      .join('');
+  },
+
+  /** Follow an activity row: mark it read and open its session when it is still live. */
+  async openTaskAttention(id) {
+    const item = (this.workspaceTaskAttention?.items || []).find((candidate) => candidate.id === id);
+    if (!item) return;
+    await this.markAttentionRead?.(id, true);
+    item.readAt = Date.now();
+    this.renderTaskActivity();
+    if (item.sessionId && this.sessions?.has?.(item.sessionId)) {
+      this.closeTasks();
+      this.selectSession(item.sessionId);
+    } else {
+      this.showToast('That session is no longer available', 'warning');
+    }
+  },
+
+  /** Called by the attention UI when a task-stamped item arrives or changes. */
+  _onTaskAttentionEvent(item) {
+    if (!this._isTasksModalOpen()) return;
+    const taskId = this.workspaceTaskAttention?.taskId;
+    if (taskId && item?.taskId === taskId) void this._loadTaskActivity(taskId);
   },
 
   renderTaskDetail() {
@@ -251,9 +330,14 @@ Object.assign(CodemanApp.prototype, {
         <div class="task-field-label">Sessions</div>
         <div class="task-session-list">${sessionRows}</div>
       </div>
+      <div class="task-field">
+        <div class="task-field-label">Activity</div>
+        <div id="taskActivity" class="task-activity"></div>
+      </div>
       <div class="task-actions">${actions.join('')}</div>
       ${prLine ? `<div class="task-pr">${prLine}</div>` : ''}
     `;
+    this.renderTaskActivity();
   },
 
   /** "12.3k tokens · $0.42" for every session the task ever ran. */

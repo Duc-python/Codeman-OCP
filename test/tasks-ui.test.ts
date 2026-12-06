@@ -42,6 +42,7 @@ function loadTasksUi() {
     'tasksStatusFilter',
     'tasksList',
     'taskDetail',
+    'taskActivity',
     'taskCreateModal',
     'taskTitleInput',
     'taskGoalInput',
@@ -177,5 +178,51 @@ describe('tasks UI', () => {
     const { app, elements } = loadTasksUi();
     app.renderTaskDetail();
     expect(elements.taskDetail.innerHTML).toContain('Select a task');
+  });
+
+  it('loads the task activity strip filtered by task and escapes its text', async () => {
+    const { app, elements } = loadTasksUi();
+    app.workspaceTaskDetail = task;
+    let requested = '';
+    (app as unknown as { _apiJson: (path: string) => Promise<unknown> })._apiJson = async (path: string) => {
+      requested = path;
+      return {
+        items: [
+          {
+            id: 'att_1',
+            kind: 'approval',
+            title: 'Permission requested',
+            summary: '<img src=x onerror=alert(1)>',
+            createdAt: Date.now() - 3000,
+            taskId: task.id,
+          },
+        ],
+      };
+    };
+    await (app as unknown as { _loadTaskActivity: (id: string) => Promise<void> })._loadTaskActivity(task.id);
+
+    expect(requested).toContain(`taskId=${task.id}`);
+    expect(requested).toContain('all=1');
+    expect(requested).toContain('limit=5');
+    const html = elements.taskActivity.innerHTML;
+    expect(html).toContain('Permission requested');
+    expect(html).toContain('&lt;img src=x');
+    expect(html).not.toContain('<img src=x');
+    expect(html).toContain('unread');
+  });
+
+  it('refreshes the strip only for an item stamped with the selected task', async () => {
+    const { app, elements } = loadTasksUi();
+    elements.tasksModal.classList.add('active');
+    app.workspaceTaskDetail = task;
+    app.workspaceTaskAttention = { taskId: task.id, items: [] };
+    const loads: string[] = [];
+    (app as unknown as { _loadTaskActivity: (id: string) => Promise<void> })._loadTaskActivity = async (id: string) => {
+      loads.push(id);
+    };
+    (app as unknown as { _onTaskAttentionEvent: (item: unknown) => void })._onTaskAttentionEvent({ taskId: 'other' });
+    expect(loads).toEqual([]);
+    (app as unknown as { _onTaskAttentionEvent: (item: unknown) => void })._onTaskAttentionEvent({ taskId: task.id });
+    expect(loads).toEqual([task.id]);
   });
 });
