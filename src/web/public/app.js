@@ -745,6 +745,14 @@ const CONNECTION_BACKLOG_HOLD_MS = 1200;
 const URL_SESSION_WAIT_MS = 30000;
 
 /**
+ * How long a `#task=<id>` link waits for the Workspace Tasks list to name its
+ * id before the dashboard drops it with a "Task not found" toast (see
+ * _armUrlTaskWait). A task created by the page that linked here can land in the
+ * next list/SSE refresh; a stale or mistyped id must not keep a modal waiting.
+ */
+const URL_TASK_WAIT_MS = 30000;
+
+/**
  * How old the sessionStorage copy of unsaved tab-group edits may be when the
  * next page replays it (see _restorePendingTabLayoutEdits). A reload takes
  * seconds; an older copy is from a tab that sat closed or a different visit.
@@ -804,6 +812,12 @@ class CodemanApp {
     // here until the session list has that id (see _selectUrlSession).
     this._urlSessionId = this.isSoloWindow ? null : this._takeUrlSession();
     this._urlSessionWaitTimer = null;    // bounds that wait (_armUrlSessionWait)
+    // A task another page asked for with a `#task=<id>` link. _takeUrlSession
+    // runs first and consumes the whole fragment, so when both keys are present
+    // the session link wins and this stays null (see taskIdFromFragment).
+    this._urlTaskId = this.isSoloWindow ? null : this._takeUrlTask();
+    this._urlTaskWaitTimer = null;       // bounds that wait (_armUrlTaskWait)
+    this._urlTaskOpening = null;         // re-entrancy guard for _selectUrlTask
     this.detachedSessions = new Set();   // dashboard-side: ids currently popped out
     this.detachedWindows = new Map();    // dashboard-side: id -> WindowProxy
     this._detachWatchTimers = new Map(); // dashboard-side: id -> setInterval handle
@@ -1209,12 +1223,7 @@ class CodemanApp {
     // fragment, which keeps the page loaded (see sessionIdFromFragment).
     if (!this.isSoloWindow) {
       window.addEventListener('hashchange', () => {
-        const id = this._takeUrlSession();
-        if (!id) return;
-        // A new link replaces one still waiting, and gets a wait of its own.
-        this._retireUrlSession();
-        this._urlSessionId = id;
-        this._selectUrlSession();
+        void this._handleUrlHashChange();
       });
     }
     // mobile.css keeps the pop-out icon off phones unless a host can open windows.
@@ -1663,6 +1672,26 @@ class CodemanApp {
     return id;
   }
 
+  /** Follow whichever link a hashchange names. A session link keeps precedence:
+   *  _takeUrlSession consumes the whole fragment, so a `#session=` + `#task=`
+   *  URL follows the session only. */
+  async _handleUrlHashChange() {
+    const id = this._takeUrlSession();
+    if (id) {
+      // A new link replaces one still waiting, and gets a wait of its own.
+      this._retireUrlSession();
+      this._urlSessionId = id;
+      this._selectUrlSession();
+      return;
+    }
+    const taskId = this._takeUrlTask();
+    if (!taskId) return;
+    // A new task link replaces one still waiting.
+    this._retireUrlTask();
+    this._urlTaskId = taskId;
+    await this._selectUrlTask();
+  }
+
   /** Show the session a `#session=<id>` link asked for, once the session list
    *  has it. A page that has just created a session can link to it before
    *  session:created arrives here, so an unknown id stays pending (for at most
@@ -1714,6 +1743,89 @@ class CodemanApp {
     if (this._urlSessionWaitTimer) {
       clearTimeout(this._urlSessionWaitTimer);
       this._urlSessionWaitTimer = null;
+    }
+  }
+
+  /** Read a `#task=<id>` link off the URL and drop the fragment. Same contract
+   *  as _takeUrlSession: a second link to the same task is a change the
+   *  browser reports, even after the first was followed. Returns the id or null. */
+  _takeUrlTask() {
+    const id = window.CodemanUrlTask?.taskIdFromFragment(location.hash) ?? null;
+    if (id) {
+      try { history.replaceState(history.state, '', location.pathname + location.search); } catch {}
+    }
+    return id;
+  }
+
+  /** Open the Workspace Tasks pane and select `id`. Returns true only when the
+   *  task detail landed, so a link can tell "gone" from "not listed yet". The
+   *  list is loaded first: the row then exists before selectTask renders it. */
+  async _openTask(id) {
+    await this.openTasks();
+    if (!this.workspaceTasks?.some((task) => task.id === id)) return false;
+    await this.selectTask(id);
+    return this.workspaceTaskDetail?.id === id;
+  }
+
+  /** Follow a `#task=<id>` link: open the Workspace Tasks pane and select the
+   *  task, waiting (bounded) for one the list does not name yet. A session link
+   *  in the same fragment, if any, was consumed first and wins. */
+  async _selectUrlTask() {
+    const id = this._urlTaskId;
+    if (!id) return false;
+    // The link may arrive more than once (boot, hashchange, an SSE refresh).
+    // Once the same task is open, there is nothing left to do.
+    if (this._isTasksModalOpen?.() && this.workspaceTaskDetail?.id === id) {
+      this._retireUrlTask();
+      return true;
+    }
+    if (this._urlTaskOpening === id) return false;
+    this._urlTaskOpening = id;
+    try {
+      const opened = await this._openTask(id);
+      if (this._urlTaskId !== id) return false;
+      if (opened) {
+        this._retireUrlTask();
+        return true;
+      }
+      // A task created a moment ago can still land in the next list/SSE
+      // refresh; a stale or mistyped id ends at the bounded wait.
+      this._armUrlTaskWait(id);
+      return false;
+    } catch (err) {
+      console.error('Failed to follow task link:', err);
+      if (this._urlTaskId === id) this._armUrlTaskWait(id);
+      return false;
+    } finally {
+      if (this._urlTaskOpening === id) this._urlTaskOpening = null;
+    }
+  }
+
+  /** Bound the wait for a `#task=<id>` link the list does not name yet. One
+   *  timer per link (a reconnect does not restart it); every way a link ends
+   *  goes through _retireUrlTask. */
+  _armUrlTaskWait(id) {
+    if (this._urlTaskWaitTimer) return;
+    this._urlTaskWaitTimer = setTimeout(() => {
+      this._urlTaskWaitTimer = null;
+      if (this._urlTaskId !== id) return;
+      // Listed by a refresh that did not announce itself: follow it now.
+      if (this.workspaceTasks?.some((task) => task.id === id)) {
+        void this._selectUrlTask();
+        return;
+      }
+      this._retireUrlTask();
+      this.showToast?.('Task not found', 'warning');
+    }, URL_TASK_WAIT_MS);
+  }
+
+  /** Drop a waiting `#task=<id>` link and its timer: the link was followed,
+   *  replaced by a newer one, timed out, or the user chose something else. */
+  _retireUrlTask() {
+    this._urlTaskId = null;
+    if (this._urlTaskWaitTimer) {
+      clearTimeout(this._urlTaskWaitTimer);
+      this._urlTaskWaitTimer = null;
     }
   }
 
@@ -2238,6 +2350,13 @@ class CodemanApp {
     for (const event of [SSE_EVENTS.SESSION_CREATED, SSE_EVENTS.SESSION_DELETED]) {
       addListener(event, () => this._onSessionListMaybeChanged());
     }
+
+    // A `#task=<id>` link can name a task created after the list was loaded.
+    // The workspaceTask:changed handler above adds it to workspaceTasks first
+    // (listeners run in registration order), then this follows the waiting link.
+    addListener(SSE_EVENTS.WORKSPACE_TASK_CHANGED, () => {
+      if (this._urlTaskId) void this._selectUrlTask();
+    });
 
     // Docker export/import: toast + refresh the Manage-tab exports list on completion.
     addListener(SSE_EVENTS.DOCKER_EXPORT_COMPLETE, (e) => {
@@ -5614,6 +5733,9 @@ class CodemanApp {
     // Not listed yet: its wait starts now that the list has loaded, and the
     // last active tab is restored meanwhile.
     if (this._urlSessionId) this._armUrlSessionWait(this._urlSessionId);
+    // A `#task=<id>` link opens the Workspace Tasks pane over the restored tab.
+    // A session link in the same fragment was consumed first and wins.
+    if (this._urlTaskId) void this._selectUrlTask();
     // The grid holds the focused session: nothing below may reconnect or reload
     // the parked main terminal (its keepTerminal branch would reopen the main
     // socket onto a session a tile already shows).
@@ -10508,6 +10630,11 @@ class CodemanApp {
     if (options?.auto !== true && this._urlSessionId && this._urlSessionId !== sessionId) {
       this._retireUrlSession();
     }
+    // Same for a waiting `#task=<id>` link: picking a tab yourself means you
+    // do not want the Tasks pane opened over it later.
+    if (options?.auto !== true && this._urlTaskId) {
+      this._retireUrlTask();
+    }
     // If this session is popped out into its own window, raise that window
     // instead of showing it inline (focus-on-click for detached tabs). If we
     // owned a now-closed window, _raiseDetached re-docks and returns false so
@@ -11707,6 +11834,8 @@ class CodemanApp {
     // Going Home is choosing something else, so a `#session=<id>` link still
     // waiting for its session must not take the screen later.
     this._retireUrlSession();
+    // Nor may a waiting `#task=<id>` link open the Tasks pane later.
+    this._retireUrlTask();
     // Home is a choice to leave the grid too; it is remembered for Tiles.
     this.closeTileGrid?.({ keepStored: true, reselect: false });
     // A Send on Enter draft goes with its session: the null below hides that

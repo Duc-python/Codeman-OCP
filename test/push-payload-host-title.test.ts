@@ -34,6 +34,7 @@ vi.mock('web-push', () => ({
 }));
 
 import { WebServer } from '../src/web/server.js';
+import type { TaskStore } from '../src/task-store.js';
 
 interface PushPayload {
   title: string;
@@ -41,11 +42,12 @@ interface PushPayload {
   body: string;
   tag: string;
   sessionId: string;
+  url?: string;
   urgency: string;
   actions?: Array<{ action: string; title: string }>;
 }
 
-function makeServerWithHost(host: string): WebServer {
+function makeServerWithHost(host: string, pushUsername?: string): WebServer {
   // Constructor only assigns fields — no network/disk activity until start().
   // 4th arg is the bind host; the title hostname is the 5th arg.
   const server = new WebServer(0, false, true, '127.0.0.1', host);
@@ -54,6 +56,7 @@ function makeServerWithHost(host: string): WebServer {
     endpoint: 'https://push.example.com/abc',
     keys: { p256dh: 'k1', auth: 'k2' },
     pushPreferences: {} as Record<string, boolean>,
+    ...(pushUsername ? { username: pushUsername } : {}),
   };
   const stubStore = {
     getAll: () => [fakeSub],
@@ -219,7 +222,6 @@ describe('push payload Approvals Inbox gating', () => {
     expect(payload.approvalId).toBe('s-gate:1');
   });
 
-
   it('ships no Approve/Deny actions when the inbox is on but approvalId is absent', async () => {
     // Supervised-hook CLIs omit approvalId upstream so buttons cannot answer.
     const server = makeServerWithHost('gate-no-id');
@@ -246,5 +248,78 @@ describe('push payload Approvals Inbox gating', () => {
     const payload = await sendPermissionPush(server);
     expect(payload.actions).toBeUndefined();
     expect(payload.approvalId).toBeUndefined();
+  });
+});
+
+// ─── Task deep links ─────────────────────────────────────────────────────
+// A push that names a first-class Task opens the task, not just its session.
+// The owner gate is the same one the attention item uses: a task the push
+// audience cannot see is never named in the URL.
+
+function addTaskSession(server: WebServer, sessionId: string, taskOwner?: string, sessionOwner?: string) {
+  const tasks = (server as unknown as { taskStore: TaskStore }).taskStore;
+  const task = tasks.create({
+    title: 'Ship it',
+    goal: 'Do the thing',
+    owner: taskOwner,
+    caseName: 'case-a',
+    repoRoot: '/tmp/case-a',
+  });
+  tasks.addSession(task.id, sessionId);
+  const sessions = (server as unknown as { sessions: Map<string, unknown> }).sessions;
+  sessions.set(sessionId, { id: sessionId, name: 'worker', owner: sessionOwner });
+  return task;
+}
+
+async function sendPush(server: WebServer, event: string, data: Record<string, unknown>): Promise<void> {
+  await (
+    server as unknown as {
+      sendPushNotifications: (e: string, d: Record<string, unknown>) => Promise<void>;
+    }
+  ).sendPushNotifications(event, data);
+}
+
+describe('push payload task deep link', () => {
+  beforeEach(() => {
+    sendNotification.mockClear();
+    setVapidDetails.mockClear();
+    delete process.env.CODEMAN_MULTIUSER;
+  });
+
+  afterEach(() => {
+    delete process.env.CODEMAN_MULTIUSER;
+  });
+
+  it('links a task session to #task=<id>', async () => {
+    const server = makeServerWithHost('task-link');
+    const task = addTaskSession(server, 's-task');
+
+    await sendPush(server, 'hook:stop', { sessionId: 's-task', sessionName: 'worker' });
+    expect(lastPayload().url).toBe(`#task=${task.id}`);
+  });
+
+  it('keeps #session=<id> for a session without a task', async () => {
+    const server = makeServerWithHost('plain-link');
+
+    await sendPush(server, 'hook:stop', { sessionId: 's-plain', sessionName: 'plain' });
+    expect(lastPayload().url).toBe('#session=s-plain');
+  });
+
+  it('omits the task link when the push owner cannot see the task (multi-user)', async () => {
+    process.env.CODEMAN_MULTIUSER = '1';
+    const server = makeServerWithHost('owner-link', 'bob');
+    addTaskSession(server, 's-other', 'alice', 'bob');
+
+    await sendPush(server, 'hook:stop', { sessionId: 's-other', sessionName: 'worker' });
+    expect(lastPayload().url).toBe('#session=s-other');
+  });
+
+  it('links the task when the push owner matches (multi-user)', async () => {
+    process.env.CODEMAN_MULTIUSER = '1';
+    const server = makeServerWithHost('owner-link', 'alice');
+    const task = addTaskSession(server, 's-mine', 'alice', 'alice');
+
+    await sendPush(server, 'hook:stop', { sessionId: 's-mine', sessionName: 'worker' });
+    expect(lastPayload().url).toBe(`#task=${task.id}`);
   });
 });

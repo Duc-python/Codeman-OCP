@@ -4157,6 +4157,22 @@ function sessionIdFromFragment(hash) {
   return id && id.trim() ? id.trim() : null;
 }
 
+/**
+ * Which first-class Task does a dashboard URL's fragment ask for? A phone push
+ * or a copied link points at `/#task=<id>` (Wave 8 stamps the id on attention
+ * items). Same `URLSearchParams` shape as sessionIdFromFragment. When a
+ * fragment carries both keys the session link wins: the dashboard reads and
+ * consumes the session link first, so the task link is never followed too.
+ *
+ * @param {string} hash - `location.hash`, with or without its leading `#`
+ * @returns {string|null} the task id, or null
+ */
+function taskIdFromFragment(hash) {
+  const params = new URLSearchParams(String(hash || '').replace(/^#/, ''));
+  const id = params.get('task');
+  return id && id.trim() ? id.trim() : null;
+}
+
 /** Longest model name a session header shows (the server caps it as well). */
 const SESSION_MODEL_MAX_CHARS = 64;
 /** A CLI registry id (src/config/cli-registry/schema.ts); anything else is not a class name. */
@@ -4230,6 +4246,7 @@ if (typeof window !== 'undefined') {
     terminalCellWrappedPaths,
   };
   window.CodemanUrlSession = { sessionIdFromFragment };
+  window.CodemanUrlTask = { taskIdFromFragment };
   window.CodemanSplitPane = {
     clampDividerPercent,
     buildSplitPickerSessions,
