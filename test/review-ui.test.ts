@@ -88,6 +88,7 @@ type ReviewApp = {
   sendReview: () => Promise<void>;
   createDraftPr: () => Promise<void>;
   runReviewChecks: () => Promise<void>;
+  _onReviewCheckProgress: (event: unknown) => void;
   _renderReviewToolbar: () => void;
   _reviewFileCommentCount: (file: { path: string }, repo: { repoRoot: string }) => number;
 };
@@ -493,6 +494,110 @@ describe('review UI', () => {
     expect(elements.reviewChecksBtn.disabled).toBe(true);
   });
 
+  it('upserts streamed check runs for the active session and leaves the diff/composer alone', () => {
+    const { app, elements } = loadReviewUi();
+    const state = stateOf(app);
+    state.checksLoaded = true;
+    state.checksBusy = true;
+    state.comments = [comment()];
+    app._reviewDraft = {
+      sessionId: 's1',
+      file: 'src/a.ts',
+      line: 2,
+      side: 'new',
+      body: 'keep me',
+      error: '',
+      focus: false,
+    };
+    let panelRepaints = 0;
+    app._renderGitStatusPanel = () => {
+      panelRepaints += 1;
+    };
+
+    const running = {
+      runId: 'run_1',
+      sessionId: 's1',
+      status: 'running',
+      startedAt: 100,
+      checks: [
+        {
+          id: 'chk_1',
+          name: 'test',
+          command: 'npm run test',
+          status: 'running',
+          exitCode: null,
+          startedAt: 100,
+          outputTail: '',
+        },
+      ],
+    };
+    app._onReviewCheckProgress({ sessionId: 's1', run: running });
+    expect(state.checks).toHaveLength(1);
+    expect(state.checks[0].status).toBe('running');
+    expect(elements.reviewChecksBtn.disabled).toBe(true);
+    expect(elements.reviewChecksResult.innerHTML).toContain('Running checks…');
+
+    const done = {
+      ...running,
+      status: 'passed',
+      finishedAt: 200,
+      checks: [{ ...running.checks[0], status: 'passed', exitCode: 0 }],
+    };
+    app._onReviewCheckProgress({ sessionId: 's1', run: done });
+    expect(state.checks).toHaveLength(1);
+    expect(state.checks[0].status).toBe('passed');
+    expect(state.checksBusy).toBe(false);
+    expect(elements.reviewChecksBtn.disabled).toBe(false);
+    expect(elements.reviewChecksResult.innerHTML).toContain('Checks passed.');
+    expect(elements.reviewChecksResult.innerHTML).toContain('Check passed');
+
+    // Another session's run is not shown; comments and the open composer are untouched.
+    app._onReviewCheckProgress({ sessionId: 's2', run: { ...done, runId: 'run_2' } });
+    expect(state.checks).toHaveLength(1);
+    expect(state.comments).toHaveLength(1);
+    expect(app._reviewDraft?.body).toBe('keep me');
+    expect(panelRepaints).toBe(0);
+  });
+
+  it('keeps the streamed final state when the POST response is dropped', async () => {
+    const { app } = loadReviewUi();
+    const state = stateOf(app);
+    state.checksLoaded = true;
+    const check = {
+      id: 'chk_1',
+      name: 'test',
+      command: 'npm run test',
+      status: 'passed',
+      exitCode: 0,
+      startedAt: 100,
+      finishedAt: 200,
+      outputTail: '',
+    };
+    app._api = async () => {
+      app._onReviewCheckProgress({
+        sessionId: 's1',
+        run: {
+          runId: 'run_1',
+          sessionId: 's1',
+          status: 'running',
+          startedAt: 100,
+          checks: [{ ...check, status: 'running' }],
+        },
+      });
+      app._onReviewCheckProgress({
+        sessionId: 's1',
+        run: { runId: 'run_1', sessionId: 's1', status: 'passed', startedAt: 100, finishedAt: 200, checks: [check] },
+      });
+      return null; // the POST response never arrives
+    };
+
+    await app.runReviewChecks();
+    expect(state.checks).toHaveLength(1);
+    expect(state.checks[0].status).toBe('passed');
+    expect(state.checksError).toBeNull();
+    expect(state.checksBusy).toBe(false);
+  });
+
   it('runs checks only with explicit consent', async () => {
     const { app } = loadReviewUi();
     const state = stateOf(app);
@@ -523,6 +628,21 @@ describe('review UI', () => {
     await app.loadReviewPanelState();
     expect(seen.sort()).toEqual(['/api/sessions/s1/checks', '/api/sessions/s1/pr', '/api/sessions/s1/review-comments']);
     expect(stateOf(app).comments).toHaveLength(1);
+  });
+
+  it('repairs a missed progress stream from the GET on panel open', async () => {
+    const { app, elements } = loadReviewUi();
+    const state = stateOf(app);
+    state.checksBusy = true; // a dropped POST response left the button disabled
+    app._apiJson = async () => ({
+      runs: [{ runId: 'run_1', sessionId: 's1', status: 'passed', startedAt: 1, finishedAt: 2, checks: [] }],
+    });
+
+    await app.loadReviewChecks();
+    expect(state.checks).toHaveLength(1);
+    expect(state.checks[0].status).toBe('passed');
+    expect(state.checksBusy).toBe(false);
+    expect(elements.reviewChecksBtn.disabled).toBe(false);
   });
 
   it('maps a file under a nested repository back to the session working directory', () => {

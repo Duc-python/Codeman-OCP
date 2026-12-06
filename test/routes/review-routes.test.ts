@@ -14,7 +14,7 @@ import { createRouteTestHarness } from './_route-test-utils.js';
 import { registerReviewRoutes, type ReviewRouteDeps } from '../../src/web/routes/review-routes.js';
 import { ReviewCommentsStore } from '../../src/review-comments.js';
 import { PrStateStore } from '../../src/review-pr.js';
-import { CheckRunner } from '../../src/review-checks.js';
+import { CheckRunner, type CheckRun } from '../../src/review-checks.js';
 
 const SESSION = 'test-session-1';
 const base = `/api/sessions/${SESSION}`;
@@ -410,6 +410,32 @@ describe('checks', () => {
       ['lint', 'failed', 3],
     ]);
     expect(run.checks[1].outputTail).toContain('lint-explained');
+  });
+
+  it('forwards cloned progress snapshots and still returns the final run', async () => {
+    const seen: Array<{ sessionId: string; run: CheckRun }> = [];
+    const { app } = await setup({
+      onCheckProgress: (sessionId, run) => seen.push({ sessionId, run }),
+    });
+    const res = await app.inject({
+      method: 'POST',
+      url: `${base}/checks`,
+      payload: {
+        confirm: true,
+        commands: [{ name: 'unit', command: nodeCommand('console.log("unit-ok")') }],
+      },
+    });
+
+    expect(res.statusCode).toBe(200);
+    const run = res.json().data;
+    expect(seen.length).toBeGreaterThanOrEqual(4);
+    expect(seen.every((entry) => entry.sessionId === SESSION)).toBe(true);
+    expect(seen[0].run).toMatchObject({ status: 'running', checks: [] });
+    expect(seen.at(-1)!.run).toEqual(run);
+    // The bus is not owner-scoped: the payload carries no working-directory path.
+    expect(JSON.stringify(seen)).not.toContain(dir);
+    // The POST contract is unchanged for callers that wait.
+    expect(res.json()).toMatchObject({ success: true, data: run });
   });
 
   it('times out a check and kills it', async () => {

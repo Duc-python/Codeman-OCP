@@ -1906,6 +1906,9 @@ const SSE_EVENTS = {
   // Control Room
   ROOM_CHANGED: 'room:changed',
 
+  // Review checks (review-ui.js)
+  REVIEW_CHECK_PROGRESS: 'review:checkProgress',
+
   // Mux (tmux)
   MUX_CREATED: 'mux:created',
   MUX_KILLED: 'mux:killed',
