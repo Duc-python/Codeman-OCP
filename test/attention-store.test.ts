@@ -88,6 +88,38 @@ describe('AttentionStore', () => {
     expect(store.markRead('missing')).toBeNull();
   });
 
+  it('filters by taskId and scopes every count to that task', () => {
+    const store = new AttentionStore();
+    const a1 = store.note({ kind: 'report', title: 'A first', taskId: 'tsk_a' }, 1000)!;
+    const b1 = store.note({ kind: 'error', title: 'B first', taskId: 'tsk_b' }, 2000)!;
+    store.note({ kind: 'question', title: 'A second', taskId: 'tsk_a' }, 3000);
+    store.note({ kind: 'report', title: 'No task' }, 4000);
+    store.snooze(a1.id, 60, 5000);
+
+    // The default view hides the snoozed item but still counts it for this task only.
+    const active = store.list({ taskId: 'tsk_a', now: 6000 });
+    expect(active.items.map((i) => i.title)).toEqual(['A second']);
+    expect(active).toMatchObject({ unread: 1, snoozed: 1, total: 2 });
+
+    const history = store.list({ taskId: 'tsk_a', includeAll: true, now: 6000 });
+    expect(history.items.map((i) => i.title)).toEqual(['A second', 'A first']);
+    expect(history).toMatchObject({ unread: 1, snoozed: 1, total: 2 });
+
+    const limited = store.list({ taskId: 'tsk_a', includeAll: true, limit: 1, now: 6000 });
+    expect(limited.items.map((i) => i.title)).toEqual(['A second']);
+    expect(limited.total).toBe(2);
+
+    // An unknown task is an empty result, and the unfiltered feed is unchanged.
+    expect(store.list({ taskId: 'tsk_missing', now: 6000 })).toMatchObject({
+      items: [],
+      unread: 0,
+      snoozed: 0,
+      total: 0,
+    });
+    expect(store.list({ now: 6000 }).total).toBe(4);
+    expect(b1.taskId).toBe('tsk_b');
+  });
+
   it('snoozes out of the default list but keeps it in the history', () => {
     const store = new AttentionStore();
     const item = store.note({ kind: 'question', title: 'Answer me' }, 1000)!;

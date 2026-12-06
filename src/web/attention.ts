@@ -90,6 +90,8 @@ export const MAX_SNOOZE_MINUTES = 7 * 24 * 60;
 /** Sanitized lengths; the push budget is the same order. */
 export const ATTENTION_TITLE_MAX = 120;
 export const ATTENTION_SUMMARY_MAX = 240;
+/** Task ids are `tsk_` + 16 hex; the same bound as the other id fields. */
+export const ATTENTION_TASK_ID_MAX = 128;
 
 /** Strip control characters/bidi overrides, collapse whitespace, cap the length. */
 export function sanitizeAttentionText(value: unknown, max: number): string {
@@ -121,7 +123,12 @@ function parseItem(value: unknown): AttentionItem | null {
   const summary = sanitizeAttentionText(v.summary, ATTENTION_SUMMARY_MAX);
   if (summary) item.summary = summary;
   for (const key of ['sessionId', 'sessionName', 'taskId', 'owner', 'deepLink'] as const) {
-    if (typeof v[key] === 'string' && v[key]) item[key] = sanitizeAttentionText(v[key], key === 'deepLink' ? 512 : 128);
+    if (typeof v[key] === 'string' && v[key]) {
+      item[key] = sanitizeAttentionText(
+        v[key],
+        key === 'deepLink' ? 512 : key === 'taskId' ? ATTENTION_TASK_ID_MAX : 128
+      );
+    }
   }
   if (typeof v.readAt === 'number' && Number.isFinite(v.readAt) && v.readAt > 0) item.readAt = v.readAt;
   if (typeof v.snoozedUntil === 'number' && Number.isFinite(v.snoozedUntil) && v.snoozedUntil > 0) {
@@ -135,6 +142,8 @@ export interface AttentionListOptions {
   includeAll?: boolean;
   limit?: number;
   now?: number;
+  /** Only items stamped with this first-class task id (exact match). */
+  taskId?: string;
 }
 
 export interface AttentionListResult {
@@ -179,7 +188,7 @@ export class AttentionStore {
     if (summary) item.summary = summary;
     if (input.sessionId) item.sessionId = sanitizeAttentionText(input.sessionId, 128);
     if (input.sessionName) item.sessionName = sanitizeAttentionText(input.sessionName, 128);
-    if (input.taskId) item.taskId = sanitizeAttentionText(input.taskId, 128);
+    if (input.taskId) item.taskId = sanitizeAttentionText(input.taskId, ATTENTION_TASK_ID_MAX);
     if (input.owner) item.owner = sanitizeAttentionText(input.owner, 128);
     if (input.deepLink) item.deepLink = sanitizeAttentionText(input.deepLink, 512);
 
@@ -201,16 +210,20 @@ export class AttentionStore {
   list(options: AttentionListOptions = {}): AttentionListResult {
     const now = options.now ?? Date.now();
     const limit = Math.max(1, Math.min(MAX_ATTENTION_ITEMS, options.limit ?? 50));
+    // The task filter scopes every count too: a task's strip must not inherit the
+    // feed-wide unread/snoozed/total numbers.
+    const scoped =
+      options.taskId === undefined ? this.items : this.items.filter((item) => item.taskId === options.taskId);
     let snoozed = 0;
     const visible: AttentionItem[] = [];
-    for (const item of this.items) {
+    for (const item of scoped) {
       const isSnoozed = !!item.snoozedUntil && item.snoozedUntil > now;
       if (isSnoozed) snoozed++;
       if (!options.includeAll && isSnoozed) continue;
       visible.push(item);
     }
-    const unread = this.items.filter((item) => !item.readAt && !(item.snoozedUntil && item.snoozedUntil > now)).length;
-    return { items: visible.slice(0, limit), unread, snoozed, total: this.items.length };
+    const unread = scoped.filter((item) => !item.readAt && !(item.snoozedUntil && item.snoozedUntil > now)).length;
+    return { items: visible.slice(0, limit), unread, snoozed, total: scoped.length };
   }
 
   /** Mark one item read. Returns the item, or null for an unknown id. */
