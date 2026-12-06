@@ -3635,6 +3635,10 @@ export class WebServer extends EventEmitter {
     // per-subscription gate below is a no-op in single-user (send to all).
     const multiUserPush = isMultiUserMode();
     const pushSessionOwner = sessionId ? this.sessions.get(sessionId)?.owner : undefined;
+    // A push that names a task opens the task, not just its session. Same owner
+    // gate as the attention item: a task the item's audience cannot see is not
+    // named. Falls back to the session link when there is no accessible task.
+    const pushTaskId = accessibleTaskId(sessionId ? this.taskStore.findBySessionId(sessionId) : null, pushSessionOwner);
 
     const payload = JSON.stringify({
       title: template.title,
@@ -3648,7 +3652,7 @@ export class WebServer extends EventEmitter {
       // Attention feed item + dashboard deep link: a click on a stale notification
       // still lands on the exact session, and an open tab opens the feed at the item.
       attentionId: attentionId ?? undefined,
-      url: sessionId ? `#session=${sessionId}` : undefined,
+      url: pushTaskId ? `#task=${pushTaskId}` : sessionId ? `#session=${sessionId}` : undefined,
       // Approvals Inbox item id: lets sw.js answer an Approve/Deny action
       // click directly (POST /api/approvals/:id/answer) with no tab open.
       // Gated on the opt-in setting together with the action buttons.

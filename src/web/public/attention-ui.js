@@ -109,6 +109,25 @@ Object.assign(CodemanApp.prototype, {
     const item = this.attentionItems?.get?.(id);
     if (!item) return;
     void this.markAttentionRead(id, true);
+    if (item.taskId) {
+      // A task item opens the task, not the session: Wave 8 stamps the id on
+      // every session-derived item. The session is only the fallback when the
+      // task has been pruned since the item was written.
+      this.closeAttentionDrawer();
+      await this.openTasks?.();
+      await this.selectTask?.(item.taskId);
+      if (this.workspaceTaskDetail?.id === item.taskId) return;
+      // Do not leave the empty Tasks pane over the session we fall back to.
+      this.closeTasks?.();
+      // A session-less task item must not claim its session is gone.
+      if (!item.sessionId) return;
+      if (this.sessions?.has?.(item.sessionId)) {
+        this.selectSession(item.sessionId);
+      } else {
+        this.showToast('That session is no longer available', 'warning');
+      }
+      return;
+    }
     if (item.sessionId && this.sessions?.has?.(item.sessionId)) {
       this.closeAttentionDrawer();
       this.selectSession(item.sessionId);
@@ -259,8 +278,10 @@ Object.assign(CodemanApp.prototype, {
       (item.summary ? `<div class="attention-card-summary" data-i18n-skip>${escapeHtml(item.summary)}</div>` : '') +
       (snoozed ? `<div class="attention-snoozed" data-i18n-skip>${escapeHtml(snoozeLabel)}</div>` : '') +
       `<div class="attention-card-actions">` +
-      (item.sessionId
-        ? `<button class="attention-link" onclick="app.openAttentionItem('${id}')">Open session</button>`
+      (item.sessionId || item.taskId
+        ? `<button class="attention-link" onclick="app.openAttentionItem('${id}')">${
+            item.taskId ? 'Open task' : 'Open session'
+          }</button>`
         : '') +
       (unread ? `<button class="attention-link" onclick="app.markAttentionRead('${id}')">Mark read</button>` : '') +
       (unread

@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import vm from 'node:vm';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 class FakeClassList {
   private readonly set = new Set<string>();
@@ -146,5 +146,101 @@ describe('attention drawer', () => {
     const { app, elements } = loadAttentionUi();
     app.openAttentionDrawer();
     expect(elements.attentionList.innerHTML).toContain('Nothing waiting on you');
+  });
+});
+
+// A Wave 8 task item opens the Workspace Tasks pane, not the session; the
+// session is only the fallback when the task is gone. A session-less task item
+// must not claim a session is unavailable.
+describe('attention item navigation', () => {
+  function withNavigation() {
+    const { app, elements } = loadAttentionUi();
+    const a = app as unknown as Record<string, any>;
+    a.markAttentionRead = vi.fn(async () => {});
+    a.closeAttentionDrawer = vi.fn();
+    a.openTasks = vi.fn(async () => {});
+    a.selectTask = vi.fn(async (id: string) => {
+      a.workspaceTaskDetail = { id };
+    });
+    a.closeTasks = vi.fn();
+    a.selectSession = vi.fn();
+    a.showToast = vi.fn();
+    a.sessions = new Map([['s1', { id: 's1' }]]);
+    return { app: a, elements };
+  }
+
+  it('opens the task and does not select its session', async () => {
+    const { app } = withNavigation();
+    app.attentionItems.set('item-1', { ...baseItem, id: 'item-1', taskId: 'tsk_1' });
+
+    await app.openAttentionItem('item-1');
+
+    expect(app.markAttentionRead).toHaveBeenCalledWith('item-1', true);
+    expect(app.closeAttentionDrawer).toHaveBeenCalled();
+    expect(app.openTasks).toHaveBeenCalledTimes(1);
+    expect(app.selectTask).toHaveBeenCalledWith('tsk_1');
+    expect(app.selectSession).not.toHaveBeenCalled();
+    expect(app.showToast).not.toHaveBeenCalled();
+  });
+
+  it('offers an open button for a session-less task item, labelled for the task', () => {
+    const { app } = withNavigation();
+    const html = app._attentionCardHtml({ ...baseItem, id: 'task-only', sessionId: undefined, taskId: 'tsk_1' });
+    expect(html).toContain("openAttentionItem('task-only')");
+    expect(html).toContain('Open task');
+    expect(html).not.toContain('Open session');
+  });
+
+  it('keeps the Open session label for a session-only item', () => {
+    const { app } = withNavigation();
+    const html = app._attentionCardHtml({ ...baseItem, id: 'session-only' });
+    expect(html).toContain('Open session');
+  });
+
+  it('falls back to the live session when the task is gone', async () => {
+    const { app } = withNavigation();
+    app.selectTask = vi.fn(async () => {});
+    app.attentionItems.set('item-1', { ...baseItem, id: 'item-1', taskId: 'tsk_gone' });
+
+    await app.openAttentionItem('item-1');
+
+    expect(app.closeTasks).toHaveBeenCalled();
+    expect(app.selectSession).toHaveBeenCalledWith('s1');
+    expect(app.showToast).not.toHaveBeenCalled();
+  });
+
+  it('does not claim a session is gone for a session-less task item', async () => {
+    const { app } = withNavigation();
+    app.selectTask = vi.fn(async () => {});
+    app.attentionItems.set('item-1', { ...baseItem, id: 'item-1', taskId: 'tsk_gone', sessionId: undefined });
+
+    await app.openAttentionItem('item-1');
+
+    expect(app.closeTasks).toHaveBeenCalled();
+    expect(app.selectSession).not.toHaveBeenCalled();
+    expect(app.showToast).not.toHaveBeenCalled();
+  });
+
+  it('still reports a missing session when the task and its session are both gone', async () => {
+    const { app } = withNavigation();
+    app.selectTask = vi.fn(async () => {});
+    app.sessions = new Map();
+    app.attentionItems.set('item-1', { ...baseItem, id: 'item-1', taskId: 'tsk_gone' });
+
+    await app.openAttentionItem('item-1');
+
+    expect(app.closeTasks).toHaveBeenCalled();
+    expect(app.showToast).toHaveBeenCalledWith('That session is no longer available', 'warning');
+  });
+
+  it('keeps the session-only behaviour for an item without a task', async () => {
+    const { app } = withNavigation();
+    app.attentionItems.set('item-1', { ...baseItem, id: 'item-1' });
+
+    await app.openAttentionItem('item-1');
+
+    expect(app.openTasks).not.toHaveBeenCalled();
+    expect(app.selectTask).not.toHaveBeenCalled();
+    expect(app.selectSession).toHaveBeenCalledWith('s1');
   });
 });
