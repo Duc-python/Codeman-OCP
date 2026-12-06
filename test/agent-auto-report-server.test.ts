@@ -14,6 +14,8 @@ import { sessionWaits } from '../src/web/session-wait-registry.js';
 import { INBOX_WAKE_PROMPT } from '../src/web/agent-inbox-wake.js';
 import { AUTO_REPORT_MAX_RESPONSE_BYTES } from '../src/web/agent-auto-report.js';
 import { SettingsUpdateSchema } from '../src/web/schemas.js';
+import { SseEvent } from '../src/web/sse-events.js';
+import type { RoomStore } from '../src/rooms.js';
 
 const PUBLIC = resolve(import.meta.dirname, '../src/web/public');
 const INDEX = readFileSync(resolve(PUBLIC, 'index.html'), 'utf8');
@@ -251,6 +253,29 @@ describe('auto-report on the idle transition', () => {
     await expect(report.maybeReport(CHILD)).resolves.toBe(true);
     await expect(report.maybeReport(CHILD)).resolves.toBe(false);
     expect(inboxTexts(PARENT)).toHaveLength(1);
+  });
+
+  it('broadcasts room:changed once per member room when an auto-report is mirrored', async () => {
+    const { server } = serverWith([child(), parent()], {});
+    const internals = server as unknown as {
+      roomStore: RoomStore;
+      broadcast: (event: string, data: unknown) => void;
+    };
+    const first = internals.roomStore.create({ name: 'One', memberSessionIds: [CHILD] });
+    const second = internals.roomStore.create({ name: 'Two', memberSessionIds: [CHILD] });
+    if (!first.ok || !second.ok) throw new Error('room create failed');
+
+    const broadcast = vi.spyOn(internals, 'broadcast').mockImplementation(() => {});
+    await expect(autoReportOf(server).maybeReport(CHILD)).resolves.toBe(true);
+
+    const changes = broadcast.mock.calls.filter(([event]) => event === SseEvent.RoomChanged);
+    expect(changes).toHaveLength(2);
+    expect(changes.map(([, data]) => (data as { roomId: string }).roomId).sort()).toEqual(
+      [first.room.id, second.room.id].sort()
+    );
+    expect(changes.every(([, data]) => (data as { kind: string }).kind === 'result')).toBe(true);
+    expect(changes.every(([, data]) => typeof (data as { messageId?: unknown }).messageId === 'string')).toBe(true);
+    expect(JSON.stringify(changes)).not.toContain('Implemented the parser');
   });
 
   it('loads the persisted hash after a server restart, so the same response is not posted twice', async () => {
