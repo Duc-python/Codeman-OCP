@@ -17,6 +17,16 @@ import { httpStatusForErrorCode, type ApiErrorCode } from '../../src/types.js';
 async function createHarness(): Promise<FastifyInstance> {
   const app = Fastify({ logger: false });
   await app.register(fastifyCookie);
+  // Multi-user tests pick an identity with headers; single-user mode ignores it.
+  app.addHook('onRequest', async (req) => {
+    const username = req.headers['x-test-user'];
+    if (typeof username === 'string' && username) {
+      (req as unknown as { authUser: { username: string; role: 'user' | 'admin' } }).authUser = {
+        username,
+        role: req.headers['x-test-role'] === 'admin' ? 'admin' : 'user',
+      };
+    }
+  });
   registerAttentionRoutes(app);
   app.addHook('preSerialization', (req, reply, payload: unknown, done) => {
     if (!req.url.startsWith('/api')) return done(null, payload);
@@ -130,5 +140,90 @@ describe('attention routes', () => {
     const res = await app.inject({ method: 'GET', url: '/api/attention?all=1' });
     expect(res.body).not.toContain('dedupeKey');
     expect(attentionStore.snapshot().items[0]).not.toHaveProperty('dedupeKey');
+  });
+
+  it('filters by taskId and keeps all/limit working together', async () => {
+    const now = Date.now();
+    attentionStore.note({ kind: 'report', title: 'A one', taskId: 'tsk_a' }, now);
+    attentionStore.note({ kind: 'error', title: 'B one', taskId: 'tsk_b' }, now + 1);
+    const aTwo = attentionStore.note({ kind: 'question', title: 'A two', taskId: 'tsk_a' }, now + 2)!;
+    attentionStore.note({ kind: 'report', title: 'No task' }, now + 3);
+    attentionStore.snooze(aTwo.id, 60, now + 4);
+
+    const res = await app.inject({ method: 'GET', url: '/api/attention?taskId=tsk_a' });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data.items.map((i: { title: string }) => i.title)).toEqual(['A one']);
+    expect(res.json().data).toMatchObject({ unread: 1, snoozed: 1, total: 2 });
+
+    const history = await app.inject({ method: 'GET', url: '/api/attention?taskId=tsk_a&all=1' });
+    expect(history.json().data.items.map((i: { title: string }) => i.title)).toEqual(['A two', 'A one']);
+    expect(history.json().data).toMatchObject({ unread: 1, snoozed: 1, total: 2 });
+
+    const limited = await app.inject({ method: 'GET', url: '/api/attention?taskId=tsk_a&all=1&limit=1' });
+    expect(limited.json().data.items.map((i: { title: string }) => i.title)).toEqual(['A two']);
+    expect(limited.json().data.total).toBe(2);
+  });
+
+  it('treats an empty, overlong or repeated taskId as matching nothing, never an error', async () => {
+    attentionStore.note({ kind: 'report', title: 'A', taskId: 'tsk_a' }, 1000);
+    for (const url of [
+      '/api/attention?taskId=',
+      `/api/attention?taskId=${'x'.repeat(300)}`,
+      '/api/attention?taskId=tsk_a&taskId=tsk_b',
+    ]) {
+      const res = await app.inject({ method: 'GET', url });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().success).toBe(true);
+      expect(res.json().data.items).toEqual([]);
+      expect(res.json().data.total).toBe(0);
+    }
+
+    const unknown = await app.inject({ method: 'GET', url: '/api/attention?taskId=tsk_missing' });
+    expect(unknown.statusCode).toBe(200);
+    expect(unknown.json().data.items).toEqual([]);
+    expect(unknown.json().data.total).toBe(0);
+  });
+
+  describe('multi-user ownership', () => {
+    const savedMultiUser = process.env.CODEMAN_MULTIUSER;
+
+    beforeEach(() => {
+      process.env.CODEMAN_MULTIUSER = '1';
+    });
+
+    afterEach(() => {
+      if (savedMultiUser === undefined) delete process.env.CODEMAN_MULTIUSER;
+      else process.env.CODEMAN_MULTIUSER = savedMultiUser;
+    });
+
+    it('never returns another owner’s task items through the taskId filter', async () => {
+      attentionStore.note({ kind: 'report', title: 'Alice task', taskId: 'tsk_alice', owner: 'alice' }, 1000);
+      attentionStore.note({ kind: 'report', title: 'Bob task', taskId: 'tsk_bob', owner: 'bob' }, 2000);
+
+      const alice = await app.inject({
+        method: 'GET',
+        url: '/api/attention?taskId=tsk_bob',
+        headers: { 'x-test-user': 'alice' },
+      });
+      expect(alice.statusCode).toBe(200);
+      expect(alice.json().data.items).toEqual([]);
+      expect(alice.json().data).toMatchObject({ unread: 0, snoozed: 0, total: 0 });
+
+      const bob = await app.inject({
+        method: 'GET',
+        url: '/api/attention?taskId=tsk_bob',
+        headers: { 'x-test-user': 'bob' },
+      });
+      expect(bob.json().data.items.map((i: { title: string }) => i.title)).toEqual(['Bob task']);
+      expect(bob.json().data.total).toBe(1);
+
+      // Admins see every owner's items, so the filter narrows but never hides.
+      const admin = await app.inject({
+        method: 'GET',
+        url: '/api/attention?taskId=tsk_bob',
+        headers: { 'x-test-user': 'root', 'x-test-role': 'admin' },
+      });
+      expect(admin.json().data.items.map((i: { title: string }) => i.title)).toEqual(['Bob task']);
+    });
   });
 });

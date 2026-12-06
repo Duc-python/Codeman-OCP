@@ -64,7 +64,16 @@ export interface InboxSessionSummary {
   parked: boolean;
 }
 
-export function registerInboxRoutes(app: FastifyInstance, ctx: SessionPort): void {
+export interface InboxRouteDeps {
+  /**
+   * The first-class Task id a reporting session may expose on an attention item owned by
+   * `owner`, or undefined when there is no task or that owner cannot see it. Optional so a
+   * bare test route context need not carry the task store.
+   */
+  taskIdForSession?: (sessionId: string, owner: string | undefined) => string | undefined;
+}
+
+export function registerInboxRoutes(app: FastifyInstance, ctx: SessionPort, deps: InboxRouteDeps = {}): void {
   /** The resolved caller is the receiving session itself. */
   const callerIsReceiver = (req: Parameters<typeof resolveParentSessionId>[1], id: string, owner?: string) =>
     resolveParentSessionId(ctx, req, undefined, owner) === id;
@@ -111,14 +120,19 @@ export function registerInboxRoutes(app: FastifyInstance, ctx: SessionPort): voi
     // for a fan-out.
     if (from && text.trimStart().startsWith(AUTO_REPORT_PREFIX)) {
       const fromSession = ctx.sessions.get(from);
+      const owner = session.owner ?? fromSession?.owner;
+      // The reporting session is the task session; stamp the id only when this item's owner
+      // can see the task (the resolver applies the multi-user rule).
+      const taskId = deps.taskIdForSession?.(from, owner);
       attentionStore.note({
         kind: 'report',
         title: `${fromSession?.name ?? 'An agent'} finished a turn`,
         summary: 'Report waiting in your inbox',
         sessionId: from,
         sessionName: fromSession?.name,
-        owner: session.owner ?? fromSession?.owner,
-        deepLink: `#session=${from}`,
+        ...(taskId ? { taskId } : {}),
+        owner,
+        deepLink: taskId ? `#task=${taskId}` : `#session=${from}`,
       });
     }
     // And, when the receiver is already idle, start the turn a scheduled check-in

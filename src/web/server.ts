@@ -410,6 +410,21 @@ function warnEscapedWebviewAsset(path: string): void {
   );
 }
 
+/**
+ * The task id an attention item may carry, or undefined when the item's audience cannot see the
+ * task. The item's owner is its visibility key: in multi-user mode a non-admin sees only items
+ * they own, so the task must be theirs too. An ownerless item is admin-only, and admins can
+ * access every task, so it may carry the id. Never copy the task title/goal into the item.
+ */
+function accessibleTaskId(
+  task: { id: string; owner?: string } | null | undefined,
+  itemOwner: string | undefined
+): string | undefined {
+  if (!task) return undefined;
+  if (isMultiUserMode() && itemOwner && task.owner !== itemOwner) return undefined;
+  return task.id;
+}
+
 export class WebServer extends EventEmitter {
   private app: FastifyInstance;
   private sessions: Map<string, Session> = new Map();
@@ -1560,7 +1575,9 @@ export class WebServer extends EventEmitter {
     registerScheduledRoutes(this.app, ctx);
     registerHookEventRoutes(this.app, ctx);
     registerApprovalRoutes(this.app, ctx);
-    registerInboxRoutes(this.app, ctx);
+    registerInboxRoutes(this.app, ctx, {
+      taskIdForSession: (sessionId, owner) => accessibleTaskId(this.taskStore.findBySessionId(sessionId), owner),
+    });
     registerAttentionRoutes(this.app);
     registerRoomRoutes(this.app, ctx);
     registerRebootRestoreRoutes(this.app, ctx);
@@ -3490,14 +3507,17 @@ export class WebServer extends EventEmitter {
     const sessionId = typeof data.sessionId === 'string' ? data.sessionId : undefined;
     const session = sessionId ? this.sessions.get(sessionId) : undefined;
     const sessionName = session?.name || (typeof data.sessionName === 'string' ? data.sessionName : '');
+    const owner = session?.owner;
+    const taskId = accessibleTaskId(sessionId ? this.taskStore.findBySessionId(sessionId) : null, owner);
     const item = attentionStore.note({
       kind: spec.kind,
       title: spec.title,
       summary: spec.summary(sessionName),
       sessionId,
       sessionName: sessionName || undefined,
-      owner: session?.owner,
-      deepLink: sessionId ? `#session=${sessionId}` : undefined,
+      ...(taskId ? { taskId } : {}),
+      owner,
+      deepLink: taskId ? `#task=${taskId}` : sessionId ? `#session=${sessionId}` : undefined,
       dedupeKey: spec.dedupeMs ? `attention:${spec.kind}:${sessionId ?? ''}` : undefined,
       dedupeMs: spec.dedupeMs,
     });
@@ -3512,14 +3532,18 @@ export class WebServer extends EventEmitter {
   private noteAutoReportAttention(receiverId: string, fromSessionId: string): void {
     const receiver = this.sessions.get(receiverId);
     const from = this.sessions.get(fromSessionId);
+    const owner = receiver?.owner ?? from?.owner;
+    // The reporting session is the task session; the receiver is the audience.
+    const taskId = accessibleTaskId(this.taskStore.findBySessionId(fromSessionId), owner);
     attentionStore.note({
       kind: 'report',
       title: `${from?.name ?? 'An agent'} finished a turn`,
       summary: 'Report waiting in your inbox',
       sessionId: fromSessionId,
       sessionName: from?.name,
-      owner: receiver?.owner ?? from?.owner,
-      deepLink: `#session=${fromSessionId}`,
+      ...(taskId ? { taskId } : {}),
+      owner,
+      deepLink: taskId ? `#task=${taskId}` : `#session=${fromSessionId}`,
     });
   }
 

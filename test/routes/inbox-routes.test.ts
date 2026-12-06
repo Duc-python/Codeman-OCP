@@ -14,6 +14,8 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import fastifyCookie from '@fastify/cookie';
 import { registerInboxRoutes } from '../../src/web/routes/inbox-routes.js';
 import { agentInbox, MAX_MESSAGES_PER_INBOX } from '../../src/web/agent-inbox.js';
+import { attentionStore } from '../../src/web/attention.js';
+import { AUTO_REPORT_PREFIX } from '../../src/web/agent-auto-report.js';
 import { sessionWaits } from '../../src/web/session-wait-registry.js';
 import { installRouteErrorHandler } from '../../src/web/route-error-handler.js';
 import { httpStatusForErrorCode, type ApiErrorCode, type AuthUser } from '../../src/types.js';
@@ -29,6 +31,7 @@ interface Harness {
 }
 
 let currentUser: AuthUser | undefined;
+let taskIdForSession: ((sessionId: string, owner: string | undefined) => string | undefined) | undefined;
 
 async function createHarness(): Promise<Harness> {
   const app = Fastify({ logger: false });
@@ -39,7 +42,9 @@ async function createHarness(): Promise<Harness> {
   app.addHook('onRequest', async (req) => {
     req.authUser = currentUser;
   });
-  registerInboxRoutes(app, ctx as never);
+  registerInboxRoutes(app, ctx as never, {
+    taskIdForSession: (sessionId, owner) => taskIdForSession?.(sessionId, owner),
+  });
   // server.ts's envelope hook: an error envelope carries its 4xx.
   app.addHook('preSerialization', (req, reply, payload: unknown, done) => {
     const p = payload as { success?: unknown; errorCode?: unknown } | null;
@@ -68,6 +73,8 @@ describe('agent inbox routes', () => {
 
   beforeEach(async () => {
     agentInbox.resetForTests();
+    attentionStore.reset();
+    taskIdForSession = undefined;
     currentUser = undefined;
     delete process.env.CODEMAN_MULTIUSER;
     h = await createHarness();
@@ -77,6 +84,8 @@ describe('agent inbox routes', () => {
     for (const id of [RX, TX, OTHER]) sessionWaits.cancelAll(id);
     await h.app.close();
     agentInbox.resetForTests();
+    attentionStore.reset();
+    taskIdForSession = undefined;
     delete process.env.CODEMAN_MULTIUSER;
   });
 
@@ -292,6 +301,48 @@ describe('agent inbox routes', () => {
       agentInbox.post(TX, null, 'bob’s');
       const res = await h.app.inject({ method: 'GET', url: '/api/agent-inbox/summary' });
       expect(Object.keys(data(res).sessions)).toEqual([RX]);
+    });
+  });
+
+  describe('auto-report attention', () => {
+    it('stamps taskId and links to the task when the resolver returns one', async () => {
+      process.env.CODEMAN_MULTIUSER = '1';
+      currentUser = { username: 'root', role: 'admin' };
+      (h.ctx.sessions.get(RX) as unknown as { owner: string }).owner = 'alice';
+      (h.ctx.sessions.get(TX) as unknown as { owner: string }).owner = 'alice';
+      taskIdForSession = (sessionId, owner) => (sessionId === TX && owner === 'alice' ? 'tsk_a' : undefined);
+
+      await post(RX, `${AUTO_REPORT_PREFIX}worker finished a turn\n\nDone`, TX);
+      expect(attentionStore.list({ now: Date.now() }).items[0]).toMatchObject({
+        kind: 'report',
+        sessionId: TX,
+        taskId: 'tsk_a',
+        owner: 'alice',
+        deepLink: '#task=tsk_a',
+      });
+    });
+
+    it('keeps #session when the resolver has no accessible task', async () => {
+      taskIdForSession = () => undefined;
+      await post(RX, `${AUTO_REPORT_PREFIX}worker finished a turn\n\nDone`, TX);
+      const item = attentionStore.list({ now: Date.now() }).items[0];
+      expect(item).toMatchObject({ kind: 'report', sessionId: TX, deepLink: `#session=${TX}` });
+      expect(item?.taskId).toBeUndefined();
+    });
+
+    it('passes the receiver-first owner to the resolver', async () => {
+      process.env.CODEMAN_MULTIUSER = '1';
+      currentUser = { username: 'root', role: 'admin' };
+      (h.ctx.sessions.get(RX) as unknown as { owner: string }).owner = 'alice';
+      (h.ctx.sessions.get(TX) as unknown as { owner: string }).owner = 'alice';
+      const seen: Array<[string, string | undefined]> = [];
+      taskIdForSession = (sessionId, owner) => {
+        seen.push([sessionId, owner]);
+        return undefined;
+      };
+
+      await post(RX, `${AUTO_REPORT_PREFIX}worker finished a turn\n\nDone`, TX);
+      expect(seen).toEqual([[TX, 'alice']]);
     });
   });
 });

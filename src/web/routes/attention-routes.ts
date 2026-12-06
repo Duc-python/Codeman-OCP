@@ -21,7 +21,14 @@ import { FastifyInstance } from 'fastify';
 import { ApiErrorCode, createErrorResponse } from '../../types.js';
 import { AttentionSnoozeSchema } from '../schemas.js';
 import { canAccessOwned, getAuthUser, parseBody } from '../route-helpers.js';
-import { attentionStore, MAX_ATTENTION_ITEMS, type AttentionItem, type AttentionStore } from '../attention.js';
+import {
+  attentionStore,
+  ATTENTION_TASK_ID_MAX,
+  MAX_ATTENTION_ITEMS,
+  sanitizeAttentionText,
+  type AttentionItem,
+  type AttentionStore,
+} from '../attention.js';
 import { approvalInbox } from '../approval-inbox.js';
 
 /** How long a brand-new prompt is left alone by the stale-approval sweep. */
@@ -52,7 +59,7 @@ function sweepResolvedApprovals(store: AttentionStore, now: number): number {
 }
 
 export function registerAttentionRoutes(app: FastifyInstance): void {
-  app.get<{ Querystring: { all?: string; limit?: string } }>('/api/attention', async (req) => {
+  app.get<{ Querystring: { all?: string; limit?: string; taskId?: string } }>('/api/attention', async (req) => {
     const user = getAuthUser(req);
     const now = Date.now();
     sweepResolvedApprovals(attentionStore, now);
@@ -60,14 +67,21 @@ export function registerAttentionRoutes(app: FastifyInstance): void {
     const limit = Number.isFinite(parsedLimit)
       ? Math.max(1, Math.min(MAX_ATTENTION_ITEMS, Math.floor(parsedLimit)))
       : 50;
+    // A taskId narrows the feed to one task. Sanitized/bounded like the stored field; a present
+    // but invalid value (empty, overlong, repeated) matches nothing rather than silently
+    // listing every task, and is never a 400.
+    const taskId =
+      req.query.taskId === undefined ? undefined : sanitizeAttentionText(req.query.taskId, ATTENTION_TASK_ID_MAX);
+    const taskFilter = taskId === undefined ? {} : { taskId };
     const result = attentionStore.list({
       includeAll: req.query.all === '1' || req.query.all === 'true',
       limit,
       now,
+      ...taskFilter,
     });
     const items = result.items.filter((item) => accessible(user, item));
     // Counts must describe the SAME set the caller can see, not the raw store.
-    const all = attentionStore.list({ includeAll: true, limit: MAX_ATTENTION_ITEMS, now });
+    const all = attentionStore.list({ includeAll: true, limit: MAX_ATTENTION_ITEMS, now, ...taskFilter });
     const visibleAll = all.items.filter((item) => accessible(user, item));
     const unread = visibleAll.filter((item) => !item.readAt && !(item.snoozedUntil && item.snoozedUntil > now)).length;
     const snoozed = visibleAll.filter((item) => item.snoozedUntil && item.snoozedUntil > now).length;
