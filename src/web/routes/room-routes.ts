@@ -1,12 +1,15 @@
 /**
  * @fileoverview Control Room routes: create/list/read a room, post typed messages,
- * assign a brief to one member or all, and export Markdown.
+ * link the room to a workspace Task, assign a brief to one member or all, and
+ * export Markdown.
  *
  * Store semantics live in `rooms.ts`; this module owns HTTP, membership and the
- * two side effects a room may have: an assignment writes the bounded digest into
+ * three side effects a room may have: an assignment writes the bounded digest into
  * each target's agent inbox and types ONE prompt line (the existing assign path),
- * and a report from a member is mirrored into the room by the inbox route/server
- * auto-report hook, not here.
+ * a report from a member is mirrored into the room by the inbox route/server
+ * auto-report hook (not here), and a mutation calls the server's broadcast
+ * callback with a MINIMAL `room:changed` payload (never message text; the SSE bus
+ * is not owner-scoped, so clients re-fetch under their own ACL).
  *
  * Multi-user rules match the rest of the API: a room carries its creator's owner,
  * a caller that cannot access it gets 404 (never 403, so existence does not leak),
@@ -15,12 +18,21 @@
  * that is not live is still a valid membership in single-user mode (rooms outlive
  * sessions); an assignment to such a member reports "not live" instead of typing.
  *
+ * Linking uses a read-only Task lookup from the server; this module never imports
+ * the task store and never creates a Task.
+ *
  * @module web/routes/room-routes
  */
 
 import { FastifyInstance, FastifyRequest } from 'fastify';
 import { ApiErrorCode, createErrorResponse } from '../../types.js';
-import { RoomAssignSchema, RoomCreateSchema, RoomMessagePostSchema, RoomMessagesQuerySchema } from '../schemas.js';
+import {
+  RoomAssignSchema,
+  RoomCreateSchema,
+  RoomMessagePostSchema,
+  RoomMessagesQuerySchema,
+  RoomUpdateSchema,
+} from '../schemas.js';
 import {
   abortOnClientHangUp,
   canAccessOwned,
@@ -41,6 +53,7 @@ import {
   ROOM_ID_PREFIX_LENGTH,
   type Room,
   type RoomMemberState,
+  type RoomMessageKind,
   type RoomStore,
   type RoomWaitResult,
 } from '../../rooms.js';
@@ -56,7 +69,31 @@ export interface RoomRouteContext extends SessionPort {
   rooms: RoomStore;
 }
 
-export function registerRoomRoutes(app: FastifyInstance, ctx: RoomRouteContext): void {
+/**
+ * The minimal event a room mutation broadcasts. It never carries message text:
+ * rooms are owner-scoped but the SSE bus is not, so a client re-fetches the room
+ * under its own ACL. `taskId` is deliberately omitted too; the refetch has it.
+ */
+export interface RoomChangeEvent {
+  roomId: string;
+  messageId?: string;
+  from?: string;
+  kind?: RoomMessageKind;
+  at?: number;
+}
+
+/**
+ * Wiring seams kept out of the route context: the broadcast callback (the
+ * server owns the SSE bus) and a read-only Task lookup (the room route must not
+ * import the task store or its creation path). The lookup is fail-closed: no
+ * lookup means a link request answers "task not found".
+ */
+export interface RoomRouteOptions {
+  onRoomChanged?: (change: RoomChangeEvent) => void;
+  tasks?: { get(id: string): { owner?: string } | null };
+}
+
+export function registerRoomRoutes(app: FastifyInstance, ctx: RoomRouteContext, options: RoomRouteOptions = {}): void {
   const roomOrFail = (req: FastifyRequest, roomId: string) => {
     const room = ctx.rooms.get(roomId);
     if (!room || !canAccessOwned(getAuthUser(req), room.owner)) throw roomNotFound(roomId);
@@ -117,6 +154,7 @@ export function registerRoomRoutes(app: FastifyInstance, ctx: RoomRouteContext):
     });
 
     const room = ctx.rooms.get(created.room.id);
+    options.onRoomChanged?.({ roomId: created.room.id, at: room?.updatedAt });
     reply.code(201);
     return { success: true, data: { ...room!, members: memberStates(ctx, room!) } };
   });
@@ -125,6 +163,31 @@ export function registerRoomRoutes(app: FastifyInstance, ctx: RoomRouteContext):
     const { id } = req.params as { id: string };
     const room = roomOrFail(req, id);
     return { success: true, data: { ...room, members: memberStates(ctx, room) } };
+  });
+
+  app.patch('/api/rooms/:id', async (req) => {
+    const { id } = req.params as { id: string };
+    const room = roomOrFail(req, id);
+    const body = parseBody(RoomUpdateSchema, req.body);
+    // An omitted taskId is a no-op, not a clear: clearing is explicit `null`.
+    if (body.taskId === undefined) {
+      return { success: true, data: { ...room, members: memberStates(ctx, room) } };
+    }
+    if (body.taskId !== null) {
+      const task = options.tasks?.get(body.taskId);
+      if (!task || !canAccessOwned(getAuthUser(req), task.owner)) {
+        return createErrorResponse(ApiErrorCode.NOT_FOUND, `Task ${body.taskId} not found`);
+      }
+    }
+    const updated = ctx.rooms.setTaskId(room.id, body.taskId);
+    if (!updated.ok) {
+      return updated.reason === 'task-too-long'
+        ? createErrorResponse(ApiErrorCode.INVALID_INPUT, 'taskId is too long')
+        : createErrorResponse(ApiErrorCode.NOT_FOUND, `Room ${room.id} not found`);
+    }
+    options.onRoomChanged?.({ roomId: updated.room.id, at: updated.room.updatedAt });
+    const withMessages = ctx.rooms.get(updated.room.id);
+    return { success: true, data: { ...withMessages!, members: memberStates(ctx, withMessages!) } };
   });
 
   app.get('/api/rooms/:id/messages', async (req, reply) => {
@@ -207,6 +270,13 @@ export function registerRoomRoutes(app: FastifyInstance, ctx: RoomRouteContext):
           return createErrorResponse(ApiErrorCode.INVALID_INPUT, 'from is not a valid sender');
       }
     }
+    options.onRoomChanged?.({
+      roomId: room.id,
+      messageId: result.message.id,
+      from: result.message.from,
+      kind: result.message.kind,
+      at: result.message.createdAt,
+    });
     return {
       success: true,
       data: {
@@ -275,6 +345,15 @@ export function registerRoomRoutes(app: FastifyInstance, ctx: RoomRouteContext):
       text: `Assignment to ${targetLabel}: ${body.text}`,
       ...(room.taskId ? { taskId: room.taskId } : {}),
     });
+    if (event.ok) {
+      options.onRoomChanged?.({
+        roomId: room.id,
+        messageId: event.message.id,
+        from: event.message.from,
+        kind: event.message.kind,
+        at: event.message.createdAt,
+      });
+    }
 
     const assigned: Array<{
       sessionId: string;

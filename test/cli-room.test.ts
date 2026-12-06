@@ -11,9 +11,11 @@ import {
   EXIT,
   resolveRoomContext,
   resolveRoomId,
+  roomLink,
   roomPost,
   roomPostTextFromArgs,
   roomRead,
+  roomUnlink,
   roomWait,
   type AgentDeps,
 } from '../src/cli-room.js';
@@ -179,17 +181,42 @@ describe('room verbs', () => {
     expect(await roomWait(timedOut, { room: ROOM, timeoutMs: 5 })).toBe(1);
     expect(timedOut.err.join('\n')).toContain('timed out');
   });
+
+  it('links and unlinks a task through PATCH', async () => {
+    const linked = deps([
+      rooms,
+      ok({ id: ROOM, name: 'Sprint', memberSessionIds: [], taskId: 'tsk_0123456789abcdef', messages: [] }),
+    ]);
+    expect(await roomLink(linked, { room: 'Sprint', taskId: ' tsk_0123456789abcdef ' })).toBe(0);
+    expect(linked.calls[1]).toMatchObject({
+      method: 'PATCH',
+      path: `/api/v1/rooms/${ROOM}`,
+      body: { taskId: 'tsk_0123456789abcdef' },
+    });
+    expect(linked.out.join('\n')).toContain('linked Sprint to task tsk_0123456789abcdef');
+
+    const unlinked = deps([rooms, ok({ id: ROOM, name: 'Sprint', memberSessionIds: [], messages: [] })], true);
+    expect(await roomUnlink(unlinked, { room: ROOM })).toBe(0);
+    expect(unlinked.calls[1]).toMatchObject({ method: 'PATCH', body: { taskId: null } });
+    expect(JSON.parse(unlinked.out[0])).toMatchObject({ id: ROOM, name: 'Sprint' });
+
+    const empty = deps([rooms]);
+    expect(await roomLink(empty, { room: ROOM, taskId: '  ' })).toBe(EXIT.refused);
+    expect(empty.calls).toHaveLength(0);
+  });
 });
 
 describe('registerRoomCommands', () => {
-  it('registers post/read/wait with their options and help text', () => {
+  it('registers post/read/wait/link/unlink with their options and help text', () => {
     const program = new Command();
     registerRoomCommands(program);
     const room = program.commands.find((command) => command.name() === 'room');
     expect(room).toBeDefined();
-    expect(room!.commands.map((command) => command.name())).toEqual(['post', 'read', 'wait']);
+    expect(room!.commands.map((command) => command.name())).toEqual(['post', 'read', 'wait', 'link', 'unlink']);
     expect(room!.helpInformation()).toContain('post');
     expect(room!.helpInformation()).toContain('wait');
+    expect(room!.helpInformation()).toContain('link');
+    expect(room!.helpInformation()).toContain('unlink');
 
     const post = room!.commands.find((command) => command.name() === 'post')!;
     expect(post.options.map((option) => option.long)).toEqual(expect.arrayContaining(['--kind', '--json']));
@@ -198,6 +225,9 @@ describe('registerRoomCommands', () => {
     const wait = room!.commands.find((command) => command.name() === 'wait')!;
     const timeout = wait.options.find((option) => option.long === '--timeout')!;
     expect(timeout.defaultValue).toBe('300000');
+
+    const link = room!.commands.find((command) => command.name() === 'link')!;
+    expect(link.registeredArguments.map((argument) => argument.name())).toEqual(['room', 'task']);
   });
 });
 
@@ -219,6 +249,13 @@ describe('real transport', () => {
           );
         } else if (req.method === 'POST' && req.url === `/api/v1/rooms/${ROOM}/messages`) {
           res.end(JSON.stringify({ success: true, data: { message: { id: 'm1' }, pending: 1 } }));
+        } else if (req.method === 'PATCH' && req.url === `/api/v1/rooms/${ROOM}`) {
+          res.end(
+            JSON.stringify({
+              success: true,
+              data: { id: ROOM, name: 'Sprint', taskId: 'tsk_0123456789abcdef', memberSessionIds: [] },
+            })
+          );
         } else {
           res.statusCode = 404;
           res.end(JSON.stringify({ success: false, errorCode: 'NOT_FOUND', error: 'no' }));
@@ -248,5 +285,20 @@ describe('real transport', () => {
     const post = seen.find((entry) => entry.method === 'POST')!;
     expect(post.body).toBe(JSON.stringify({ text: 'over http', kind: 'note' }));
     expect(JSON.parse(out[0])).toMatchObject({ message: { id: 'm1' }, pending: 1 });
+  });
+
+  it('sends PATCH through the real transport for a link', async () => {
+    const out: string[] = [];
+    const d: AgentDeps = {
+      ctx: { apiUrl, selfId: 'session-a' },
+      request: httpRequest,
+      io: { out: (line) => out.push(line), err: () => undefined },
+      json: true,
+    };
+    expect(await roomLink(d, { room: 'Sprint', taskId: 'tsk_0123456789abcdef' })).toBe(0);
+    const patch = seen.find((entry) => entry.method === 'PATCH')!;
+    expect(patch.url).toBe(`/api/v1/rooms/${ROOM}`);
+    expect(patch.body).toBe(JSON.stringify({ taskId: 'tsk_0123456789abcdef' }));
+    expect(JSON.parse(out[0])).toMatchObject({ taskId: 'tsk_0123456789abcdef' });
   });
 });

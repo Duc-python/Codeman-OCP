@@ -226,6 +226,69 @@ describe('RoomStore waits', () => {
   });
 });
 
+describe('RoomStore setTaskId', () => {
+  let store: RoomStore;
+
+  beforeEach(() => {
+    clock = 1_700_000_000_000;
+    store = makeStore();
+  });
+
+  it('links, replaces and clears a task without touching the message log', () => {
+    const room = createRoom(store);
+    const messages = store.get(room.id)!.messages.length;
+
+    const linked = store.setTaskId(room.id, ' tsk_0123456789abcdef ');
+    expect(linked).toMatchObject({ ok: true, room: { taskId: 'tsk_0123456789abcdef' } });
+    expect(linked.ok && linked.room.updatedAt).toBeGreaterThan(room.updatedAt);
+    expect(store.get(room.id)?.taskId).toBe('tsk_0123456789abcdef');
+    expect(store.get(room.id)?.messages).toHaveLength(messages);
+
+    const relinked = store.setTaskId(room.id, 'tsk_fedcba9876543210');
+    expect(relinked).toMatchObject({ ok: true, room: { taskId: 'tsk_fedcba9876543210' } });
+
+    const cleared = store.setTaskId(room.id, null);
+    expect(cleared.ok).toBe(true);
+    expect(store.get(room.id)?.taskId).toBeUndefined();
+    expect(store.get(room.id)?.messages).toHaveLength(messages);
+  });
+
+  it('refuses an unknown room and an oversized task id', () => {
+    expect(store.setTaskId('missing', 'tsk_0123456789abcdef')).toEqual({ ok: false, reason: 'not-found' });
+
+    const room = createRoom(store);
+    expect(store.setTaskId(room.id, 'x'.repeat(101))).toEqual({ ok: false, reason: 'task-too-long' });
+    expect(store.get(room.id)?.taskId).toBe('task-1');
+  });
+
+  it('round-trips the link in a snapshot and drops a malformed taskId on restore', () => {
+    const room = createRoom(store);
+    store.setTaskId(room.id, 'tsk_0123456789abcdef');
+
+    const restored = makeStore();
+    expect(restored.restore(store.snapshot())).toBe(1);
+    expect(restored.get(room.id)?.taskId).toBe('tsk_0123456789abcdef');
+
+    const malformed = makeStore();
+    expect(
+      malformed.restore({
+        version: 1,
+        rooms: [
+          {
+            id: 'room-1',
+            name: 'Bad link',
+            taskId: 42,
+            memberSessionIds: [],
+            createdAt: 1,
+            updatedAt: 2,
+            messages: [],
+          },
+        ],
+      })
+    ).toBe(0);
+  });
+});
+
 describe('RoomStore snapshot/restore', () => {
   beforeEach(() => {
     clock = 1_700_000_000_000;

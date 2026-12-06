@@ -69,6 +69,48 @@ describe('RoomPersistence', () => {
     expect(restarted.store.get(created.room.id)?.messages.map((message) => message.text)).toEqual(['survives']);
   });
 
+  it('persists a late task link and its clear', async () => {
+    const { store, persistence } = storeWithPersistence(5);
+    persistence.load(true);
+    const created = store.create({ name: 'Linked later' });
+    if (!created.ok) throw new Error(created.reason);
+    store.setTaskId(created.room.id, 'tsk_0123456789abcdef');
+    await settle();
+    persistence.flush();
+
+    const restarted = storeWithPersistence();
+    expect(restarted.persistence.load(true)).toBe(1);
+    expect(restarted.store.get(created.room.id)?.taskId).toBe('tsk_0123456789abcdef');
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+
+    restarted.store.setTaskId(created.room.id, null);
+    await settle();
+    restarted.persistence.flush();
+    const again = storeWithPersistence();
+    expect(again.persistence.load(true)).toBe(1);
+    expect(again.store.get(created.room.id)?.taskId).toBeUndefined();
+  });
+
+  it('keeps a valid link and drops a room with a malformed one on load', () => {
+    const base = { memberSessionIds: [], createdAt: 1, updatedAt: 2, messages: [] };
+    writeFileSync(
+      file,
+      JSON.stringify({
+        version: 1,
+        rooms: [
+          { ...base, id: 'room-ok', name: 'Keeps', taskId: 'tsk_0123456789abcdef' },
+          { ...base, id: 'room-bad', name: 'Drops', taskId: 42 },
+          { ...base, id: 'room-long', name: 'Too long', taskId: 'x'.repeat(101) },
+        ],
+      })
+    );
+    const { store, persistence } = storeWithPersistence();
+    expect(persistence.load(true)).toBe(1);
+    expect(store.get('room-ok')?.taskId).toBe('tsk_0123456789abcdef');
+    expect(store.get('room-bad')).toBeUndefined();
+    expect(store.get('room-long')).toBeUndefined();
+  });
+
   it('does not load, write or delete anything in test mode', async () => {
     writeFileSync(file, JSON.stringify({ version: 1, rooms: [] }));
     const before = readFileSync(file, 'utf-8');

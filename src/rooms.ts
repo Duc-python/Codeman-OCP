@@ -39,6 +39,8 @@ export const MAX_ROOMS = 200;
 export const MAX_ROOM_MEMBERS = 100;
 /** Characters in a room name. */
 export const MAX_ROOM_NAME_LENGTH = 120;
+/** Characters in a linked task id. Matches the workspace Task store's id-ish bound. */
+export const MAX_ROOM_TASK_ID_LENGTH = 100;
 /** Assignment text is a prompt line, so it is much smaller than a message. */
 export const ROOM_ASSIGNMENT_MAX_BYTES = 2_048;
 /** Newest messages a digest considers. */
@@ -121,6 +123,8 @@ export type PostRoomMessageResult =
   | { ok: true; message: RoomMessage; dropped: number }
   | { ok: false; reason: 'not-found' | 'empty' | 'too-large' | 'invalid-kind' | 'invalid-from' };
 
+export type SetRoomTaskResult = { ok: true; room: Room } | { ok: false; reason: 'not-found' | 'task-too-long' };
+
 /** A page of room messages. `hasMore` means older messages exist before the page. */
 export interface RoomMessagePage {
   messages: RoomMessage[];
@@ -168,7 +172,7 @@ export class RoomStore {
   private readonly rooms = new Map<string, StoredRoom>();
   private readonly waiters = new Map<string, Set<RoomWaiter>>();
 
-  /** Any mutation (create, post, report mirror). `room-store.ts` hooks this. */
+  /** Any mutation (create, post, report mirror, link). `room-store.ts` hooks this. */
   onChange: (() => void) | undefined;
 
   constructor(private readonly now: () => number = Date.now) {}
@@ -195,6 +199,27 @@ export class RoomStore {
     };
     this.rooms.set(room.id, room);
     this.onChange?.();
+    return { ok: true, room: viewRoom(room) };
+  }
+
+  /**
+   * Link the room to a workspace Task, or clear the link with `null`. A room
+   * carries at most one task (re-linking replaces it); the route validates that
+   * the task exists and is accessible before calling this. Linking is activity,
+   * so the room moves up in the list, but it is not a message: the log is
+   * unchanged.
+   */
+  setTaskId(roomId: string, taskId: string | null): SetRoomTaskResult {
+    const room = this.rooms.get(roomId);
+    if (!room) return { ok: false, reason: 'not-found' };
+    const value = taskId?.trim() ?? '';
+    if (value.length > MAX_ROOM_TASK_ID_LENGTH) return { ok: false, reason: 'task-too-long' };
+    if ((room.taskId ?? '') !== value) {
+      if (value) room.taskId = value;
+      else delete room.taskId;
+      room.updatedAt = this.now();
+      this.onChange?.();
+    }
     return { ok: true, room: viewRoom(room) };
   }
 
@@ -633,7 +658,9 @@ function readStoredRoom(value: unknown): StoredRoom | undefined {
   if (typeof room.createdAt !== 'number' || !Number.isFinite(room.createdAt)) return undefined;
   if (typeof room.updatedAt !== 'number' || !Number.isFinite(room.updatedAt)) return undefined;
   if (room.owner !== undefined && typeof room.owner !== 'string') return undefined;
-  if (room.taskId !== undefined && typeof room.taskId !== 'string') return undefined;
+  if (room.taskId !== undefined) {
+    if (typeof room.taskId !== 'string' || room.taskId.length > MAX_ROOM_TASK_ID_LENGTH) return undefined;
+  }
   if (!Array.isArray(room.messages)) return undefined;
   const messages = room.messages
     .filter(

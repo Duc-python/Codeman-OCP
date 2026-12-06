@@ -275,6 +275,9 @@ const _SSE_HANDLER_MAP = [
   // Workspace tasks (handlers in tasks-ui.js)
   [SSE_EVENTS.WORKSPACE_TASK_CHANGED, '_onWorkspaceTaskChanged'],
 
+  // Control Room (handler in rooms-ui.js)
+  [SSE_EVENTS.ROOM_CHANGED, '_onRoomChanged'],
+
   // Subagents (Claude Code background agents)
   [SSE_EVENTS.SUBAGENT_DISCOVERED, '_onSubagentDiscovered'],
   [SSE_EVENTS.SUBAGENT_UPDATED, '_onSubagentUpdated'],

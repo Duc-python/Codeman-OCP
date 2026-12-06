@@ -31,6 +31,7 @@ import {
   MAX_ROOM_MESSAGE_BYTES,
   MAX_ROOM_MESSAGES,
   MAX_ROOM_NAME_LENGTH,
+  MAX_ROOM_TASK_ID_LENGTH,
   ROOM_ASSIGNMENT_MAX_BYTES,
   ROOM_MESSAGE_KINDS,
 } from '../rooms.js';
@@ -2143,8 +2144,15 @@ export const InboxAckSchema = z
 export const RoomCreateSchema = z
   .object({
     name: z.string().trim().min(1, 'name must not be empty').max(MAX_ROOM_NAME_LENGTH),
-    taskId: z.string().trim().min(1).max(100).optional(),
+    taskId: z.string().trim().min(1).max(MAX_ROOM_TASK_ID_LENGTH).optional(),
     memberSessionIds: z.array(z.string().min(1).max(100)).max(MAX_ROOM_MEMBERS).optional(),
+  })
+  .strict();
+
+/** Body for `PATCH /api/rooms/:id`: link a task, replace the link, or clear it with null. */
+export const RoomUpdateSchema = z
+  .object({
+    taskId: z.string().trim().min(1).max(MAX_ROOM_TASK_ID_LENGTH).nullable().optional(),
   })
   .strict();
 

@@ -7,12 +7,13 @@
  * member or to all of them, and export Markdown. It is deliberately not a chat
  * app: messages are data, and `Assign` is the only action that types a prompt.
  *
- * The backend has no room SSE stream yet, so while a room is open the panel
- * polls it every few seconds. Closing the Workspace modal stops the timer.
+ * The backend broadcasts a minimal `room:changed` event (never message text);
+ * the panel refreshes the open room and the list from it. A 30 s safety poll
+ * remains for a dropped SSE stream. Closing the Workspace modal stops the timer.
  *
  * @mixin Extends CodemanApp.prototype via Object.assign
- * @dependency app.js (CodemanApp class, this.sessions)
- * @dependency constants.js (escapeHtml)
+ * @dependency app.js (CodemanApp class, this.sessions, SSE listener table)
+ * @dependency constants.js (escapeHtml, SSE_EVENTS)
  * @dependency tasks-ui.js (openTasks/closeTasks own the modal shell)
  * @dependency api-client.js at runtime (this._apiJson)
  * @loadorder 11.9 of 18, after tasks-ui.js
@@ -26,8 +27,8 @@ const ROOM_KIND_LABELS = {
   note: 'Note',
 };
 
-/** How often an open room re-reads its log. */
-const ROOM_POLL_MS = 4000;
+/** Safety poll while the Rooms tab is open; `room:changed` is the normal path. */
+const ROOM_POLL_MS = 30_000;
 
 Object.assign(CodemanApp.prototype, {
   /** Switch the Workspace modal between the Tasks and Rooms panes. */
@@ -124,35 +125,64 @@ Object.assign(CodemanApp.prototype, {
       .join(',')}`;
   },
 
+  /**
+   * SSE `room:changed`: never carries text, only `{ roomId, messageId?, from?,
+   * kind?, at? }`. Refresh the open room (signature-gated so an unchanged room
+   * does not repaint under a draft) and the list. A closed panel does nothing.
+   */
+  _onRoomChanged(change) {
+    if (!this._isTasksModalOpen() || this.workspaceTab !== 'rooms') return;
+    const roomId = change && change.roomId ? String(change.roomId) : '';
+    if (roomId && this.workspaceRoom?.id === roomId) this._refreshOpenRoom();
+    Promise.resolve(this._loadRooms()).catch(() => undefined);
+  },
+
+  /** Re-read the open room and repaint only when its visible signature changed. */
+  async _refreshOpenRoom() {
+    const id = this.workspaceRoom?.id;
+    if (!id) return;
+    try {
+      const data = await this._apiJson(`/api/rooms/${encodeURIComponent(id)}`);
+      if (!data?.id || this.workspaceRoom?.id !== id) return;
+      const signature = this._roomUpdateSignature(data);
+      // No visible change: do not touch the DOM (a re-render would drop focus
+      // from the composer mid-sentence).
+      if (signature === this._roomSignature) return;
+      // Someone is typing in this room: keep the draft and catch up after blur /
+      // their next action instead of replacing the pane under them.
+      const detail = document.getElementById('roomDetail');
+      if (detail && detail.contains && detail.contains(document.activeElement)) return;
+      this.workspaceRoom = data;
+      this._roomSignature = signature;
+      this.renderRoomDetail();
+      this.renderRooms();
+    } catch {
+      // The slow poll (and the next event) retries.
+    }
+  },
+
   _startRoomPoll() {
     this._stopRoomPoll();
+    // Safety net only: `room:changed` refreshes immediately. This catches a
+    // dropped SSE stream (the app's watchdog reconnects, but a missed event is
+    // cheap to repair).
     this._roomPollTimer = setInterval(() => {
       if (!this._isTasksModalOpen() || this.workspaceTab !== 'rooms') return;
-      const id = this.workspaceRoom?.id;
-      if (!id) return;
-      this._apiJson(`/api/rooms/${encodeURIComponent(id)}`)
-        .then((data) => {
-          if (!data?.id || this.workspaceRoom?.id !== id) return;
-          const signature = this._roomUpdateSignature(data);
-          // No visible change: do not touch the DOM (a 4s re-render would drop focus
-          // from the composer mid-sentence).
-          if (signature === this._roomSignature) return;
-          // Someone is typing in this room: keep the draft and catch up after blur /
-          // their next action instead of replacing the pane under them.
-          const detail = document.getElementById('roomDetail');
-          if (detail && detail.contains && detail.contains(document.activeElement)) return;
-          this.workspaceRoom = data;
-          this._roomSignature = signature;
-          this.renderRoomDetail();
-          this.renderRooms();
-        })
-        .catch(() => undefined);
+      this._refreshOpenRoom();
     }, ROOM_POLL_MS);
   },
 
   _stopRoomPoll() {
     if (this._roomPollTimer) clearInterval(this._roomPollTimer);
     this._roomPollTimer = null;
+  },
+
+  /** Jump from a linked room to its workspace Task (the Tasks pane owns the detail). */
+  async openRoomTask() {
+    const taskId = this.workspaceRoom?.taskId;
+    if (!taskId) return;
+    await this.showWorkspaceTab('tasks');
+    await this.selectTask?.(taskId);
   },
 
   renderRoomDetail() {
@@ -191,6 +221,10 @@ Object.assign(CodemanApp.prototype, {
     const log = messages.length
       ? messages.map((message) => this._roomMessageHtml(message)).join('')
       : '<div class="tasks-empty">No messages yet.</div>';
+    const taskLine = room.taskId
+      ? `<div class="task-detail-sub">Task <code data-i18n-skip>${escapeHtml(room.taskId)}</code> ` +
+        `<button class="btn-toolbar btn-sm" onclick="app.openRoomTask()">Open task</button></div>`
+      : '';
     const options = [
       `<option value="__all__">All members</option>`,
       ...members.map(
@@ -205,6 +239,7 @@ Object.assign(CodemanApp.prototype, {
         <div>
           <h4 class="task-detail-title">${escapeHtml(room.name)}</h4>
           <div class="task-detail-sub">${members.length} member${members.length === 1 ? '' : 's'}</div>
+          ${taskLine}
         </div>
         <button class="btn-toolbar btn-sm" onclick="app.exportRoom()">Export Markdown</button>
       </div>

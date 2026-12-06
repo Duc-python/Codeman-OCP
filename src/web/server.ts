@@ -1562,7 +1562,10 @@ export class WebServer extends EventEmitter {
     registerApprovalRoutes(this.app, ctx);
     registerInboxRoutes(this.app, ctx);
     registerAttentionRoutes(this.app);
-    registerRoomRoutes(this.app, ctx);
+    registerRoomRoutes(this.app, ctx, {
+      onRoomChanged: (change) => this.broadcast(SseEvent.RoomChanged, change),
+      tasks: { get: (id: string) => this.taskStore.get(id) },
+    });
     registerRebootRestoreRoutes(this.app, ctx);
     registerReadMyMindRoutes(this.app, ctx);
     registerGitStatusRoutes(this.app, ctx);

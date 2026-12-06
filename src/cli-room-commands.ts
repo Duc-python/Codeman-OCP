@@ -3,7 +3,7 @@
  *
  * Like `cli-agent-commands.ts`, registration is split from the implementation so
  * `--help` does not load the HTTP client's dependencies. The verbs are the
- * Control Room contract: `post`, `read`, `wait`.
+ * Control Room contract: `post`, `read`, `wait`, `link`, `unlink`.
  *
  * @module cli-room-commands
  */
@@ -20,7 +20,7 @@ function dispatch<T>(work: (mod: RoomModule) => T | Promise<T>): Promise<T> {
 export function registerRoomCommands(program: Command): Command {
   const room = program
     .command('room')
-    .description('Control Room: post typed messages, read the log, or wait for the next message');
+    .description('Control Room: post typed messages, read the log, wait, or link a task');
 
   room
     .command('post <room> <text...>')
@@ -73,6 +73,22 @@ export function registerRoomCommands(program: Command): Command {
           })
         )
       )
+    );
+
+  room
+    .command('link <room> <task>')
+    .description('Link a room to a workspace Task (re-linking replaces the previous task)')
+    .option('--json', 'Machine-readable output')
+    .action((roomArg: string, taskId: string, options: { json?: boolean }) =>
+      dispatch((mod) => mod.runRoom(Boolean(options.json), (deps) => mod.roomLink(deps, { room: roomArg, taskId })))
+    );
+
+  room
+    .command('unlink <room>')
+    .description("Clear a room's linked task")
+    .option('--json', 'Machine-readable output')
+    .action((roomArg: string, options: { json?: boolean }) =>
+      dispatch((mod) => mod.runRoom(Boolean(options.json), (deps) => mod.roomUnlink(deps, { room: roomArg })))
     );
 
   return room;
