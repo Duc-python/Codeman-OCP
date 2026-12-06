@@ -173,6 +173,17 @@ describe('rooms UI', () => {
     expect(agent).toContain('codex');
   });
 
+  it('computes a change signature from the last message and roster states', () => {
+    const { app } = loadRoomsUi();
+    const signature = (app as unknown as { _roomUpdateSignature: (room: unknown) => string })._roomUpdateSignature;
+    const base = signature(room);
+    expect(signature({ ...room })).toBe(base);
+    expect(signature({ ...room, messages: [...room.messages, { ...room.messages[1], id: 'm3' }] })).not.toBe(base);
+    expect(
+      signature({ ...room, members: [{ ...room.members[0], status: 'idle' }, ...room.members.slice(1)] })
+    ).not.toBe(base);
+  });
+
   it('switches panes and swaps the New Task / New Room buttons', async () => {
     const { app, elements } = loadRoomsUi();
     const loads: string[] = [];

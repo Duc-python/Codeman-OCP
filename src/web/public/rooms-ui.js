@@ -104,8 +104,18 @@ Object.assign(CodemanApp.prototype, {
       return;
     }
     this.workspaceRoom = data;
+    this._roomSignature = this._roomUpdateSignature(data);
     this.renderRooms();
     this.renderRoomDetail();
+  },
+
+  /** A cheap "did anything visible change" key: last message + roster states. */
+  _roomUpdateSignature(room) {
+    const messages = Array.isArray(room?.messages) ? room.messages : [];
+    const members = Array.isArray(room?.members) ? room.members : [];
+    return `${messages.length}:${messages[messages.length - 1]?.id || ''}:${members
+      .map((member) => `${member.id}:${member.status || ''}:${member.alive ? 1 : 0}`)
+      .join(',')}`;
   },
 
   _startRoomPoll() {
@@ -117,7 +127,16 @@ Object.assign(CodemanApp.prototype, {
       this._apiJson(`/api/rooms/${encodeURIComponent(id)}`)
         .then((data) => {
           if (!data?.id || this.workspaceRoom?.id !== id) return;
+          const signature = this._roomUpdateSignature(data);
+          // No visible change: do not touch the DOM (a 4s re-render would drop focus
+          // from the composer mid-sentence).
+          if (signature === this._roomSignature) return;
+          // Someone is typing in this room: keep the draft and catch up after blur /
+          // their next action instead of replacing the pane under them.
+          const detail = document.getElementById('roomDetail');
+          if (detail && detail.contains && detail.contains(document.activeElement)) return;
           this.workspaceRoom = data;
+          this._roomSignature = signature;
           this.renderRoomDetail();
           this.renderRooms();
         })
