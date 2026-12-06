@@ -558,3 +558,29 @@ prettier and the targeted suites were green.
   activity strip in the detail pane.
 - Per-pane sharing/device pairing, push actions, chat lens, checkpoints, capability registry,
   design mode, triggers and the native shell stay deferred as planned.
+
+## Wave 8 — shipped
+
+Wave 8 closed the three W7 follow-ups that made the workspace feel unfinished: you can review a
+diff in the app, a room updates live and can point at its task, and the bell knows which task needs
+you. It shipped as four changes on top of `6d38e92f`, merged one at a time after review.
+
+| Area                | Where                                                                                                               | What shipped                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Review editor       | `src/web/public/review-ui.js`, `git-status-ui.js`                                                                   | Inside the Git panel: a line gutter on the unified diff (old and new side), inline comment threads with resolve/delete, unresolved filter, per-file comment badges, Send review (selected or all unresolved), Draft PR with a copyable `gh` command fallback, and Run checks with `confirm: true`. Drafts and focus survive the panel's 15 s repaint; every server/user string is escaped and PR links accept only `http(s)`. |
+| Task attention      | `src/web/attention.ts`, `src/web/routes/attention-routes.ts`, `src/web/routes/inbox-routes.ts`, `src/web/server.ts` | Session-driven attention items are stamped with `taskId` (push events, auto-reports, inbox reports) and deep-link to `#task=<id>`. `GET /api/attention?taskId=` scopes items **and** unread/snoozed/total to one task; an invalid id is an empty list, never a 400. A non-admin item only carries the id when the task has the same owner.                                                                                    |
+| Task activity strip | `src/web/public/tasks-ui.js`, `attention-ui.js`                                                                     | The task detail shows the last five items with unread dots; opening one marks it read and jumps to its live session. New `attention:*` events refresh the strip only for the open task.                                                                                                                                                                                                                                       |
+| Room SSE            | `src/web/sse-events.ts`, `src/web/routes/room-routes.ts`, `src/web/public/rooms-ui.js`                              | `room:changed` fires on create, message, assign and link with a minimal payload (`roomId`, `messageId?`, `from?`, `kind?`, `at?`) and never message text; clients re-fetch under their own ACL. The Rooms tab refreshes immediately and keeps a 30 s safety poll for a dropped stream.                                                                                                                                        |
+| Room ↔ task         | `src/rooms.ts`, `src/web/routes/room-routes.ts`, `src/cli-room*.ts`                                                 | `PATCH /api/rooms/:id { taskId \| null }` links, replaces or clears a task after an owner-aware existence check; creation applies the same ACL. `codeman room link <room> <task>` / `unlink <room>`; the room header shows the linked task and an **Open task** button that switches to the Tasks pane at that task.                                                                                                          |
+
+**Persistence:** no new files; `rooms.json` gained the already-modelled `taskId`, still 0600 and
+atomic. Attention items already carried `taskId`.
+
+**Known follow-ups (Wave 9 candidates):**
+
+- Emit `room:changed` for mirrored reports (an agent report currently waits for the 30 s poll).
+- Owner-scope the SSE bus or trim `room:changed` further before multi-user rooms are common.
+- Push payloads still deep-link to `#session=`; teach the dashboard `#task=` so a phone push opens
+  the task detail.
+- Checks progress over SSE instead of one long POST; PR title/body editing.
+- A real-browser (Playwright) test for the review gutter; the current suite is JSDOM.
