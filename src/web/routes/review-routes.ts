@@ -135,18 +135,23 @@ function unsupported(reply: { code: (status: number) => unknown }, what: string)
   );
 }
 
+/**
+ * Deliver a review prompt through the same write paths a person's prompt takes: paste
+ * through the mux (which presses Enter separately) with a PTY fallback. The caller passes
+ * the body only; the trailing `\r` is what submits it — `writeViaMux` sends exactly the
+ * bytes it is given, so omitting it would leave the review sitting in the composer.
+ */
+export async function deliverReviewInput(session: Session, text: string): Promise<boolean> {
+  const submitted = text.endsWith('\r') ? text : `${text}\r`;
+  if (await session.writeViaMux(submitted, { fromUser: true }).catch(() => false)) return true;
+  return session.write(submitted, { fromUser: true });
+}
+
 export function registerReviewRoutes(app: FastifyInstance, ctx: SessionPort, deps: ReviewRouteDeps = {}): void {
   const comments = deps.comments ?? new ReviewCommentsStore(dataPath('review-comments.json'));
   const prState = deps.prState ?? new PrStateStore(dataPath('review-pr-state.json'));
   const checks = deps.checks ?? new CheckRunner();
-  const sendInput =
-    deps.sendInput ??
-    (async (session: Session, text: string): Promise<boolean> => {
-      // The same rule as `POST /api/sessions/:id/input` for a plain prompt: paste through the mux
-      // (text, then a separate Enter) and fall back to the PTY. The route calls this once.
-      if (await session.writeViaMux(text, { fromUser: true }).catch(() => false)) return true;
-      return session.write(text, { fromUser: true });
-    });
+  const sendInput = deps.sendInput ?? deliverReviewInput;
 
   app.get('/api/sessions/:id/review-comments', async (req): Promise<ApiResponse<unknown>> => {
     const { id } = req.params as { id: string };
