@@ -4468,29 +4468,67 @@
       <div class="modal-backdrop" onclick="app.closeTasks()"></div>
       <div class="modal-content tasks-modal" role="dialog" aria-modal="true" aria-labelledby="tasksTitle">
         <div class="modal-header">
-          <h3 id="tasksTitle">Tasks</h3>
+          <h3 id="tasksTitle">Workspace</h3>
+          <div class="workspace-tabs" role="tablist" aria-label="Workspace views">
+            <button type="button" class="workspace-tab active" id="workspaceTabTasks" role="tab" aria-selected="true" onclick="app.showWorkspaceTab('tasks')">Tasks</button>
+            <button type="button" class="workspace-tab" id="workspaceTabRooms" role="tab" aria-selected="false" onclick="app.showWorkspaceTab('rooms')">Rooms</button>
+          </div>
           <div class="tasks-head-actions">
-            <button class="btn-toolbar btn-sm" onclick="app.showTaskCreate()">New Task</button>
-            <button class="modal-close" onclick="app.closeTasks()" aria-label="Close tasks">&times;</button>
+            <button class="btn-toolbar btn-sm" id="newTaskBtn" onclick="app.showTaskCreate()">New Task</button>
+            <button class="btn-toolbar btn-sm" id="newRoomBtn" onclick="app.showRoomCreate()" hidden>New Room</button>
+            <button class="modal-close" onclick="app.closeTasks()" aria-label="Close workspace">&times;</button>
           </div>
         </div>
         <div class="modal-body tasks-body">
-          <div class="tasks-list-pane">
-            <div class="tasks-filters">
-              <input type="search" id="tasksSearch" class="search-input" placeholder="Filter tasks&hellip;" autocomplete="off" maxlength="200" oninput="app.renderTasks()">
-              <select id="tasksStatusFilter" class="tasks-status-filter" onchange="app.renderTasks()" aria-label="Filter by status">
-                <option value="">All statuses</option>
-                <option value="working">Working</option>
-                <option value="blocked">Blocked</option>
-                <option value="review">Ready to review</option>
-                <option value="backlog">Backlog</option>
-                <option value="done">Done</option>
-                <option value="archived">Archived</option>
-              </select>
+          <div class="workspace-pane" id="workspaceTasksPane">
+            <div class="tasks-list-pane">
+              <div class="tasks-filters">
+                <input type="search" id="tasksSearch" class="search-input" placeholder="Filter tasks&hellip;" autocomplete="off" maxlength="200" oninput="app.renderTasks()">
+                <select id="tasksStatusFilter" class="tasks-status-filter" onchange="app.renderTasks()" aria-label="Filter by status">
+                  <option value="">All statuses</option>
+                  <option value="working">Working</option>
+                  <option value="blocked">Blocked</option>
+                  <option value="review">Ready to review</option>
+                  <option value="backlog">Backlog</option>
+                  <option value="done">Done</option>
+                  <option value="archived">Archived</option>
+                </select>
+              </div>
+              <div id="tasksList" class="tasks-list"></div>
             </div>
-            <div id="tasksList" class="tasks-list"></div>
+            <div id="taskDetail" class="task-detail" aria-live="polite"></div>
           </div>
-          <div id="taskDetail" class="task-detail" aria-live="polite"></div>
+          <div class="workspace-pane" id="workspaceRoomsPane" hidden>
+            <div class="tasks-list-pane">
+              <div class="tasks-filters">
+                <input type="search" id="roomsSearch" class="search-input" placeholder="Filter rooms&hellip;" autocomplete="off" maxlength="200" oninput="app.renderRooms()">
+              </div>
+              <div id="roomsList" class="tasks-list"></div>
+            </div>
+            <div id="roomDetail" class="task-detail" aria-live="polite"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- New Room Modal -->
+    <div class="modal" id="roomCreateModal">
+      <div class="modal-backdrop" onclick="app.hideRoomCreate()"></div>
+      <div class="modal-content task-create-modal" role="dialog" aria-modal="true" aria-labelledby="roomCreateTitle">
+        <div class="modal-header">
+          <h3 id="roomCreateTitle">New Room</h3>
+          <button class="modal-close" onclick="app.hideRoomCreate()" aria-label="Close new room">&times;</button>
+        </div>
+        <div class="modal-body">
+          <label class="task-form-label" for="roomNameInput">Room name</label>
+          <input type="text" id="roomNameInput" class="search-input" maxlength="120" placeholder="checkout-fix" autocomplete="off">
+          <label class="task-form-label">Members</label>
+          <div id="roomMemberList" class="room-member-list"></div>
+          <div class="task-form-error" id="roomCreateError" hidden></div>
+          <div class="task-form-actions">
+            <button class="btn-toolbar btn-sm" onclick="app.hideRoomCreate()">Cancel</button>
+            <button class="btn-toolbar btn-sm btn-primary" onclick="app.createRoomFromForm()">Create Room</button>
+          </div>
         </div>
       </div>
     </div>
@@ -4796,6 +4834,7 @@
   <script defer src="approvals-ui.js"></script>
   <script defer src="attention-ui.js"></script>
   <script defer src="tasks-ui.js"></script>
+  <script defer src="rooms-ui.js"></script>
   <script defer src="reboot-restore-ui.js"></script>
   <script defer src="admin-ui.js"></script>
   <script defer src="session-ui.js"></script>

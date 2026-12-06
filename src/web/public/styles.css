@@ -13606,6 +13606,38 @@ html:is([data-skin="paper-gray"], [data-skin="solarized-light"], [data-skin="cat
   align-items: center;
   gap: 0.5rem;
 }
+.workspace-tabs {
+  display: flex;
+  gap: 0.25rem;
+  margin-right: auto;
+  margin-left: 0.75rem;
+}
+.workspace-tab {
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--text-dim);
+  font-size: 0.74rem;
+  padding: 0.25rem 0.6rem;
+  cursor: pointer;
+}
+.workspace-tab:hover {
+  color: var(--text);
+}
+.workspace-tab.active {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.06);
+  border-color: var(--border);
+}
+.workspace-pane {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+.workspace-pane[hidden] {
+  display: none !important;
+}
 .tasks-body {
   display: flex;
   flex: 1;
@@ -13922,6 +13954,187 @@ html:is([data-skin="paper-gray"], [data-skin="solarized-light"], [data-skin="cat
   margin-top: 0.75rem;
 }
 
+/* ─── Control Room (rooms-ui.js) ──────────────────────────────────────────── */
+.room-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 0.55rem 0.5rem;
+  cursor: pointer;
+  color: var(--text);
+}
+.room-row:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+.room-row.selected {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: var(--accent);
+}
+.room-row-title {
+  font-size: 0.8rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.room-row-meta {
+  color: var(--text-dim);
+  font-size: 0.68rem;
+}
+.room-detail-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.6rem;
+}
+.room-roster {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  padding-bottom: 0.65rem;
+  margin-bottom: 0.65rem;
+  border-bottom: 1px solid var(--border);
+}
+.room-member {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0.15rem 0.5rem;
+  font-size: 0.68rem;
+  color: var(--text);
+}
+.room-member.offline {
+  color: var(--text-dim);
+  opacity: 0.7;
+}
+.room-member-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-dim);
+}
+.room-member-dot.working {
+  background: var(--accent);
+}
+.room-member-dot.waiting {
+  background: var(--yellow, #d97706);
+}
+.room-log {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+  max-height: 46%;
+  overflow-y: auto;
+}
+.room-message {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.5rem 0.6rem;
+  background: var(--bg-secondary, rgba(255, 255, 255, 0.02));
+}
+.room-message-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.3rem;
+}
+.room-message .attention-kind-badge {
+  background: #6b7280;
+}
+.room-kind-request .attention-kind-badge {
+  background: #d97706;
+}
+.room-kind-result .attention-kind-badge {
+  background: #2563eb;
+}
+.room-kind-decision .attention-kind-badge {
+  background: var(--green, #22c55e);
+}
+.room-kind-status .attention-kind-badge {
+  background: var(--accent);
+}
+.room-message-from {
+  color: var(--text);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+.room-message-time {
+  margin-left: auto;
+  color: var(--text-dim);
+  font-size: 0.66rem;
+}
+.room-message-text {
+  color: var(--text);
+  font-size: 0.76rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.room-assign {
+  border-top: 1px solid var(--border);
+  padding-top: 0.6rem;
+  margin-bottom: 0.6rem;
+}
+.room-assign-label {
+  color: var(--text-dim);
+  font-size: 0.66rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-bottom: 0.3rem;
+}
+.room-assign-row {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+}
+.room-assign-row .search-input {
+  flex: 1;
+  min-width: 0;
+}
+.room-composer {
+  border-top: 1px solid var(--border);
+  padding-top: 0.6rem;
+}
+.room-composer-row {
+  display: flex;
+  gap: 0.4rem;
+  align-items: flex-start;
+}
+.room-composer-row .task-form-textarea {
+  flex: 1;
+}
+.room-composer-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 0.4rem;
+}
+.room-member-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.4rem;
+}
+.room-member-option {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.76rem;
+  color: var(--text);
+  padding: 0.2rem;
+}
+
 @media (max-width: 760px) {
   .tasks-modal {
     width: 100vw;
@@ -13933,14 +14146,23 @@ html:is([data-skin="paper-gray"], [data-skin="solarized-light"], [data-skin="cat
   .tasks-body {
     flex-direction: column;
   }
+  .workspace-pane {
+    flex-direction: column;
+    overflow-y: auto;
+  }
   .tasks-list-pane {
     width: 100%;
-    flex: 0 0 42%;
+    flex: 0 0 auto;
+    max-height: 42%;
     border-right: none;
     border-bottom: 1px solid var(--border);
   }
   .task-detail {
     flex: 1;
+    overflow: visible;
+  }
+  .room-log {
+    max-height: none;
   }
   .task-form-row {
     flex-direction: column;

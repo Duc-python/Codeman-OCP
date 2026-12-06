@@ -1,0 +1,196 @@
+/** @fileoverview Control Room panel rendering (src/web/public/rooms-ui.js). */
+
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import vm from 'node:vm';
+import { describe, expect, it } from 'vitest';
+
+class FakeClassList {
+  private readonly set = new Set<string>();
+  add(name: string): void {
+    this.set.add(name);
+  }
+  remove(name: string): void {
+    this.set.delete(name);
+  }
+  contains(name: string): boolean {
+    return this.set.has(name);
+  }
+  toggle(name: string, force?: boolean): void {
+    const on = force === undefined ? !this.set.has(name) : force;
+    if (on) this.set.add(name);
+    else this.set.delete(name);
+  }
+}
+
+class FakeElement {
+  innerHTML = '';
+  value = '';
+  textContent = '';
+  hidden = false;
+  checked = false;
+  readonly classList = new FakeClassList();
+  readonly attrs: Record<string, string> = {};
+  setAttribute(name: string, value: string): void {
+    this.attrs[name] = value;
+  }
+  toggleAttribute(name: string, force?: boolean): void {
+    if (name === 'hidden') this.hidden = force === undefined ? !this.hidden : force;
+  }
+  focus(): void {}
+}
+
+function loadRoomsUi() {
+  const source = readFileSync(resolve(import.meta.dirname, '../src/web/public/rooms-ui.js'), 'utf8');
+  const elements: Record<string, FakeElement> = {};
+  for (const id of [
+    'tasksModal',
+    'workspaceTasksPane',
+    'workspaceRoomsPane',
+    'workspaceTabTasks',
+    'workspaceTabRooms',
+    'newTaskBtn',
+    'newRoomBtn',
+    'roomsSearch',
+    'roomsList',
+    'roomDetail',
+    'roomCreateModal',
+    'roomNameInput',
+    'roomMemberList',
+    'roomCreateError',
+  ]) {
+    elements[id] = new FakeElement();
+  }
+  const escapeHtml = (value: unknown): string =>
+    String(value).replace(
+      /[&<>"']/g,
+      (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch] as string
+    );
+  const CodemanApp = function CodemanApp() {};
+  const context = vm.createContext({
+    console,
+    CodemanApp,
+    escapeHtml,
+    document: { getElementById: (id: string) => elements[id] ?? null },
+    window: {},
+    navigator: {},
+    localStorage: { getItem: () => null, setItem: () => undefined },
+    encodeURIComponent,
+    setInterval: () => 1,
+    clearInterval: () => undefined,
+  });
+  vm.runInContext(source, context);
+  const app = Object.create((CodemanApp as unknown as { prototype: object }).prototype) as {
+    rooms: unknown[];
+    workspaceRoom: unknown;
+    sessions: Map<string, unknown>;
+    renderRooms: () => void;
+    renderRoomDetail: () => void;
+    _roomMessageHtml: (message: unknown) => string;
+    showWorkspaceTab: (tab: string) => Promise<void>;
+    workspaceTab?: string;
+  };
+  app.rooms = [];
+  app.workspaceRoom = null;
+  app.sessions = new Map();
+  return { app, elements };
+}
+
+const room = {
+  id: '11111111-1111-4111-8111-111111111111',
+  name: 'checkout-fix',
+  memberSessionIds: ['s1', 's2'],
+  messageCount: 3,
+  lastMessageAt: Date.now(),
+  createdAt: 1000,
+  updatedAt: Date.now(),
+  messages: [
+    {
+      id: 'm1',
+      roomId: '11111111-1111-4111-8111-111111111111',
+      from: 's1',
+      kind: 'request',
+      text: 'Codex, review the timeout change.',
+      createdAt: Date.now() - 60_000,
+    },
+    {
+      id: 'm2',
+      roomId: '11111111-1111-4111-8111-111111111111',
+      from: 'human:alice',
+      kind: 'decision',
+      text: 'Ship it after tests pass.',
+      createdAt: Date.now() - 30_000,
+    },
+  ],
+  members: [
+    { id: 's1', name: 'claude', mode: 'claude', status: 'working', alive: true },
+    { id: 's2', name: 'codex', mode: 'codex', status: 'waiting', alive: true },
+    { id: 's3', name: 'gone', mode: 'shell', status: 'stopped', alive: false },
+  ],
+};
+
+describe('rooms UI', () => {
+  it('lists rooms with member and message counts, escaping the name', () => {
+    const { app, elements } = loadRoomsUi();
+    app.rooms = [room, { ...room, id: '22222222-2222-4222-8222-222222222222', name: '<b>x</b>', memberSessionIds: [] }];
+    app.renderRooms();
+
+    const html = elements.roomsList.innerHTML;
+    expect(html).toContain('checkout-fix');
+    expect(html).toContain('2 members');
+    expect(html).toContain('3 messages');
+    expect(html).toContain('&lt;b&gt;x&lt;/b&gt;');
+    expect(html).not.toContain('<b>x</b>');
+  });
+
+  it('renders roster, log, assign and composer, escaping message text', () => {
+    const { app, elements } = loadRoomsUi();
+    app.workspaceRoom = { ...room, messages: [{ ...room.messages[0], text: '<img src=x onerror=alert(1)>' }] };
+    app.sessions.set('s1', { id: 's1', name: 'claude', status: 'working' });
+    app.renderRoomDetail();
+
+    const html = elements.roomDetail.innerHTML;
+    expect(html).toContain('checkout-fix');
+    expect(html).toContain('claude');
+    expect(html).toContain('Request');
+    expect(html).toContain('All members');
+    expect(html).toContain('roomAssignTarget');
+    expect(html).toContain('roomMessageText');
+    expect(html).toContain('Export Markdown');
+    expect(html).not.toContain('<img src=x');
+    expect(html).toContain('&lt;img src=x');
+    // Offline members stay listed but disabled.
+    expect(html).toContain('(offline)');
+  });
+
+  it('resolves human senders without exposing the human: prefix', () => {
+    const { app } = loadRoomsUi();
+    app.sessions.set('s2', { id: 's2', name: 'codex', status: 'idle' });
+    const human = app._roomMessageHtml({ from: 'human:alice', kind: 'note', text: 'hello', createdAt: Date.now() });
+    const agent = app._roomMessageHtml({ from: 's2', kind: 'status', text: 'working', createdAt: Date.now() });
+    expect(human).toContain('alice');
+    expect(human).not.toContain('human:alice');
+    expect(agent).toContain('codex');
+  });
+
+  it('switches panes and swaps the New Task / New Room buttons', async () => {
+    const { app, elements } = loadRoomsUi();
+    const loads: string[] = [];
+    (app as unknown as { _loadRooms: () => Promise<void> })._loadRooms = async () => {
+      loads.push('rooms');
+    };
+
+    await app.showWorkspaceTab('rooms');
+    expect(elements.workspaceTasksPane.hidden).toBe(true);
+    expect(elements.workspaceRoomsPane.hidden).toBe(false);
+    expect(elements.newTaskBtn.hidden).toBe(true);
+    expect(elements.newRoomBtn.hidden).toBe(false);
+    expect(loads).toEqual(['rooms']);
+
+    await app.showWorkspaceTab('tasks');
+    expect(elements.workspaceTasksPane.hidden).toBe(false);
+    expect(elements.workspaceRoomsPane.hidden).toBe(true);
+    expect(elements.newTaskBtn.hidden).toBe(false);
+    expect(elements.newRoomBtn.hidden).toBe(true);
+  });
+});

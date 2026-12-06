@@ -44,6 +44,7 @@ Object.assign(CodemanApp.prototype, {
         }
       });
     }
+    await this.showWorkspaceTab?.(this.workspaceTab === 'rooms' ? 'rooms' : 'tasks');
     await this._loadTasks();
     document.getElementById('tasksSearch')?.focus();
   },
@@ -54,6 +55,8 @@ Object.assign(CodemanApp.prototype, {
     modal.classList.remove('active');
     this._restoreOverlayFocus?.('_tasksPrevFocus', modal);
     this.hideTaskCreate();
+    this._stopRoomPoll?.();
+    this.hideRoomCreate?.();
   },
 
   async _loadTasks() {
