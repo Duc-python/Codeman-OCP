@@ -763,6 +763,7 @@ class CodemanApp {
     this.currentRun = null;
     this.totalTokens = 0;
     this.globalStats = null; // Global token/cost stats across all sessions
+    this.planUsage = null; // Latest account-global plan-usage sample (Claude/Codex/Copilot)
     this.eventSource = null;
     // Stable per-page client ID — lets the server target this connection
     // for live filter updates (POST /api/events/subscribe) without forcing
@@ -1555,6 +1556,20 @@ class CodemanApp {
       tokenEl.classList.add('clickable');
       tokenEl._statsHandlerAttached = true;
       tokenEl.addEventListener('click', () => this.openTokenStats());
+    }
+
+    // Plan-usage chip: the same usage panel, with the plan windows on top.
+    const planChipEl = this.$('planUsageChip');
+    if (planChipEl && !planChipEl._usageHandlerAttached) {
+      planChipEl.classList.add('clickable');
+      planChipEl._usageHandlerAttached = true;
+      planChipEl.addEventListener('click', () => this.openTokenStats());
+      planChipEl.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          this.openTokenStats();
+        }
+      });
     }
 
     // Color picker for session customization
@@ -4005,6 +4020,7 @@ class CodemanApp {
   // Claude, Codex and Copilot plan usage limits — account-global, so the latest sample
   // drives the shared header chip.
   _onSessionStatusTelemetry(data) {
+    this.planUsage = data;
     this.updatePlanUsageChip(data);
     // Persist last-known so the chip shows immediately on the next page load /
     // SSE reconnect, instead of staying blank until a session next renders.
@@ -4021,6 +4037,7 @@ class CodemanApp {
       if (!raw) return;
       const saved = JSON.parse(raw);
       if (saved?.data && Date.now() - (saved.t || 0) < 12 * 3600 * 1000) {
+        this.planUsage = saved.data;
         this.updatePlanUsageChip(saved.data);
       }
     } catch {}
@@ -5389,7 +5406,10 @@ class CodemanApp {
 
     // Plan-usage chip: server's last-known telemetry, so it shows immediately on
     // a fresh load / reconnect (authoritative; wins over the localStorage restore).
-    if (data.planUsage) this.updatePlanUsageChip(data.planUsage);
+    if (data.planUsage) {
+      this.planUsage = data.planUsage;
+      this.updatePlanUsageChip(data.planUsage);
+    }
 
     // A board left open across a host reboot reconnects HERE, to a server that came
     // back with an empty session list. The reboot-restore offer is built at boot,

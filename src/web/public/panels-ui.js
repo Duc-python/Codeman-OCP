@@ -1354,6 +1354,112 @@ Object.assign(CodemanApp.prototype, {
         }).join('')}
       `;
     }
+
+    this.renderUsagePlan();
+    this.renderUsageSessions();
+  },
+
+  /**
+   * Plan windows on top of the token panel: the most constrained quota is the
+   * number a user actually acts on ("which agent can I run now?").
+   */
+  renderUsagePlan() {
+    const el = document.getElementById('usagePlanLimits');
+    if (!el) return;
+    const usage = this.planUsage;
+    const pct = (w) => (w && Number.isFinite(Number(w.usedPercentage)) ? Math.round(Number(w.usedPercentage)) : null);
+    const resetStr = (w) => (w && w.resetAt ? new Date(w.resetAt).toLocaleString() : '—');
+    const colorClass = (n) => (n >= 85 ? 'pu-red' : n >= 60 ? 'pu-yellow' : 'pu-green');
+    const win = (label, w) => {
+      const n = pct(w);
+      if (n === null) return '';
+      const fill = Math.min(100, Math.max(0, n));
+      const cls = colorClass(n);
+      const detail = w?.used !== undefined && w?.limit !== undefined
+        ? `${Math.round(Number(w.used))} / ${Math.round(Number(w.limit))} · `
+        : '';
+      return `
+        <span class="usage-plan-window" title="${escapeHtml(detail)}resets ${escapeHtml(resetStr(w))}">
+          <span class="usage-plan-window-label">${label}</span>
+          <span class="usage-plan-bar"><i class="${cls}" style="width:${fill}%"></i></span>
+          <span class="usage-plan-pct ${cls}">${n}%</span>
+        </span>
+      `;
+    };
+    const row = (provider, windows) => {
+      const cells = windows.map(([label, w]) => win(label, w)).filter(Boolean);
+      if (!cells.length) return '';
+      return `<div class="usage-plan-row"><span class="usage-plan-provider">${provider}</span><span class="usage-plan-windows">${cells.join('')}</span></div>`;
+    };
+    const rows = [
+      row('Claude', [['5h', usage?.fiveHour], ['7d', usage?.sevenDay]]),
+      row('Codex', [['5h', usage?.codex?.fiveHour], ['7d', usage?.codex?.sevenDay]]),
+      row('Copilot', [['month', usage?.copilot?.monthly]]),
+    ].filter(Boolean);
+    el.innerHTML = `
+      <div class="usage-section-label">Plan limits</div>
+      ${rows.length ? rows.join('') : '<div class="usage-empty">No plan usage data yet.</div>'}
+      <div class="usage-note">Estimated at published API rates, not subscription spend.</div>
+    `;
+  },
+
+  /**
+   * Per-session token/cost breakdown for the active sessions. The task layer
+   * (wave 7) will add a per-task roll-up on top of the same numbers.
+   */
+  renderUsageSessions() {
+    const el = document.getElementById('usageSessions');
+    if (!el) return;
+    const list = [];
+    const sessions = this.sessions && typeof this.sessions.values === 'function'
+      ? Array.from(this.sessions.values())
+      : [];
+    for (const s of sessions) {
+      const input = Number(s?.tokens?.input) || 0;
+      const output = Number(s?.tokens?.output) || 0;
+      if (input + output <= 0) continue;
+      list.push({
+        name: s.name || (s.id ? String(s.id).slice(0, 8) : 'Session'),
+        mode: s.mode || s.cliId || '—',
+        input,
+        output,
+        cost: Number(s.totalCost) || 0,
+      });
+    }
+    list.sort((a, b) => (b.input + b.output) - (a.input + a.output));
+    const totalInput = list.reduce((sum, s) => sum + s.input, 0);
+    const totalOutput = list.reduce((sum, s) => sum + s.output, 0);
+    const totalCost = list.reduce((sum, s) => sum + s.cost, 0);
+    if (!list.length) {
+      el.innerHTML = `
+        <div class="usage-section-label">By session</div>
+        <div class="usage-empty">No active-session token data yet.</div>
+      `;
+      return;
+    }
+    el.innerHTML = `
+      <div class="usage-section-label">By session</div>
+      <div class="usage-session-table">
+        <div class="usage-session-row usage-session-head">
+          <span>Session</span><span>CLI</span><span>Input</span><span>Output</span><span>Cost</span>
+        </div>
+        ${list.map(s => `
+          <div class="usage-session-row">
+            <span class="usage-session-name" title="${escapeHtml(s.name)}">${escapeHtml(s.name)}</span>
+            <span class="usage-session-mode">${escapeHtml(String(s.mode))}</span>
+            <span>${this.formatTokens(s.input)}</span>
+            <span>${this.formatTokens(s.output)}</span>
+            <span>${s.cost > 0 ? `$${s.cost.toFixed(2)}` : '—'}</span>
+          </div>
+        `).join('')}
+        <div class="usage-session-row usage-session-total">
+          <span>Total</span><span></span>
+          <span>${this.formatTokens(totalInput)}</span>
+          <span>${this.formatTokens(totalOutput)}</span>
+          <span>${totalCost > 0 ? `$${totalCost.toFixed(2)}` : '—'}</span>
+        </div>
+      </div>
+    `;
   },
 
   closeTokenStats() {
