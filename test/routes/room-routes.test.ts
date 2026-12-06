@@ -83,7 +83,7 @@ describe('room routes', () => {
   const data = <T = Record<string, unknown>>(res: { body: string }) => JSON.parse(res.body).data as T;
 
   async function newRoom(members: string[] = [A, B]): Promise<string> {
-    const res = await create({ name: 'Sprint', taskId: 'task-1', memberSessionIds: members });
+    const res = await create({ name: 'Sprint', taskId: TASK, memberSessionIds: members });
     expect(res.statusCode).toBe(201);
     return data<{ id: string }>(res).id;
   }
@@ -93,6 +93,8 @@ describe('room routes', () => {
     currentUser = undefined;
     delete process.env.CODEMAN_MULTIUSER;
     h = await createHarness();
+    h.tasks.set(TASK, { id: TASK });
+    h.tasks.set(TASK2, { id: TASK2 });
   });
 
   afterEach(async () => {
@@ -102,7 +104,7 @@ describe('room routes', () => {
   });
 
   it('creates a room with deduped live members and a system status', async () => {
-    const res = await create({ name: '  Sprint  ', taskId: 'task-1', memberSessionIds: [A, A, B] });
+    const res = await create({ name: '  Sprint  ', taskId: TASK, memberSessionIds: [A, A, B] });
     expect(res.statusCode).toBe(201);
     const room = data<{
       id: string;
@@ -113,7 +115,7 @@ describe('room routes', () => {
       members: unknown[];
     }>(res);
     expect(room.name).toBe('Sprint');
-    expect(room.taskId).toBe('task-1');
+    expect(room.taskId).toBe(TASK);
     expect(room.memberSessionIds).toEqual([A, B]);
     expect(room.members).toHaveLength(2);
     expect(room.messages).toHaveLength(1);
@@ -176,6 +178,15 @@ describe('room routes', () => {
 
     currentUser = { username: 'sam', role: 'user' };
     expect((await patch(joesRoom, { taskId: TASK })).statusCode).toBe(404);
+  });
+
+  it('refuses a creation link to an unknown or foreign task', async () => {
+    expect((await create({ name: 'Ghost', taskId: 'tsk_deadbeefdeadbeef' })).statusCode).toBe(404);
+
+    process.env.CODEMAN_MULTIUSER = '1';
+    currentUser = { username: 'joe', role: 'user' };
+    h.tasks.set(TASK, { id: TASK, owner: 'sam' });
+    expect((await create({ name: 'Joes room', taskId: TASK })).statusCode).toBe(404);
   });
 
   it('posts as a human and as a member, and refuses a non-member session', async () => {

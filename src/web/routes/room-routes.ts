@@ -111,6 +111,14 @@ export function registerRoomRoutes(app: FastifyInstance, ctx: RoomRouteContext, 
   app.post('/api/rooms', async (req, reply) => {
     const body = parseBody(RoomCreateSchema, req.body);
     const user = getAuthUser(req);
+    // A creation link is the same link as PATCH: the task must exist and be visible
+    // to this caller. Fail-closed when the server has no task lookup (bare contexts).
+    if (body.taskId !== undefined) {
+      const task = options.tasks?.get(body.taskId);
+      if (!task || !canAccessOwned(user, task.owner)) {
+        return createErrorResponse(ApiErrorCode.NOT_FOUND, `Task ${body.taskId} not found`);
+      }
+    }
     const members: string[] = [];
     const errors: string[] = [];
     for (const raw of body.memberSessionIds ?? []) {
