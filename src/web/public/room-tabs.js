@@ -70,8 +70,12 @@ Object.assign(CodemanApp.prototype, {
     for (const id of [...this.roomTabOrder]) {
       const data = await this._fetchRoomTab(id);
       if (!data) {
-        this._removeRoomTab(id);
-        dropped = true;
+        // A boot-time network hiccup is not a deleted room: keep the saved tab
+        // unless the server explicitly says it is gone (404/403).
+        if (await this._roomGone(id)) {
+          this._removeRoomTab(id);
+          dropped = true;
+        }
       }
     }
     this._persistRoomTabs();
@@ -110,6 +114,18 @@ Object.assign(CodemanApp.prototype, {
     this._roomTabStale.delete(id);
     this._syncRoomTabStaleMarks();
     return data;
+  },
+
+  /**
+   * Whether a failed fetch means the room is really gone. `_apiJson` returns
+   * null for a network error and for a 404 alike; only the HTTP status can tell
+   * them apart, and a reload without a server must not erase the saved tabs.
+   * Without `_api` (unit harnesses) the historical drop behaviour stands.
+   */
+  async _roomGone(id) {
+    if (typeof this._api !== 'function') return true;
+    const res = await this._api(`/api/rooms/${encodeURIComponent(id)}`);
+    return !!res && (res.status === 404 || res.status === 403);
   },
 
   /** Tab HTML for every open room, appended after sessions and web tabs. */

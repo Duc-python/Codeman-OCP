@@ -611,3 +611,29 @@ waves.
   width, several room tabs with per-room drafts, SSE refresh, local restore.
 - Persist room tab refs server-side and let them join named groups once the client model settles.
 - A real-browser test for the room tab layer on phone widths.
+
+## Wave 10 — room chat as a tab
+
+Wave 10 changes the shape of a room, not its data: the Workspace modal is now only the room list
+and creation surface, and a room's conversation opens as a first-class tab on the main strip, full
+width, beside sessions and web tabs. It shipped as one client-side track on top of `6518c530`
+(`6aafb30b`, merged at `4c8ca561`) plus a lead fix in review.
+
+| Area            | Where                                                           | What shipped                                                                                                                                                                                                                                                                                                                              |
+| --------------- | --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Room tab model  | `src/web/public/room-tabs.js` (new), `index.html`, `styles.css` | `openRoomTab` / `closeRoomTab` own a per-device list (`codeman-room-tabs`, only `{id, name}`), one `#roomTabPanel` paints the active room, and `.main.room-active` hides the terminal, split, tile grid and webview layer like a web tab. A speech-bubble tab carries the name and close control; opening one closes the Workspace modal. |
+| Drafts and live | `rooms-ui.js`, `room-tabs.js`                                   | Composer drafts (message, kind, assign text and target) are stashed per room in memory and restored on tab switch. `room:changed` refreshes the active panel (signature-gated, skipped while focus is inside it) and marks inactive open rooms stale; the 30 s safety poll now runs while a room tab is open even with the modal closed.  |
+| Stage exits     | `app.js`, `webview-tabs.js`, `tile-grid.js`, `terminal-ui.js`   | Selecting a session, opening a web tab, opening the tile grid or showing the welcome screen leaves room mode without closing room tabs. Alt+N numbers rooms after sessions and web tabs; Enter/Space, the arrow walk, middle-click close and the grouped rail's tree semantics include room rows.                                         |
+| List surface    | `src/web/public/rooms-ui.js`                                    | Workspace → Rooms shows only the searchable list (the legacy detail pane is hidden). A row opens `openRoomTab`; creating a room opens its tab. The shared `_roomDetailHtml` feeds the tab and the legacy pane, and every composer/action resolves its fields through `_roomScopeEl` instead of bare document ids.                         |
+| Restore         | `src/web/public/room-tabs.js`                                   | Saved tabs are re-fetched on boot and dropped only on an explicit 404/403; a boot-time network failure keeps them for the next reload. A room deleted while open is removed on the next refresh.                                                                                                                                          |
+
+**Tests:** new `test/room-tabs-ui.test.ts` (12 cases: list→tab, markup/escaping, persistence,
+drafts, SSE/stale, close fallback, 404 drop, network-failure keep, restore, wiring) and extended
+`test/rooms-ui.test.ts`; 23 targeted in the two files and 187 across the tab/room/preview suites.
+Browser suites are excluded from the CI gate and Playwright Chromium is not installed here.
+
+**Known follow-ups (Wave 11 candidates):**
+
+- A `#room=<id>` deep link, so a room can be linked from a task or an external note.
+- Server-persisted room refs and named-group placement, once the client tab model settles.
+- Unread count on the room tab (currently a stale dot) and restoring the active room across reload.

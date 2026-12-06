@@ -347,6 +347,17 @@ describe('room tabs', () => {
     expect(harness.app.activeRoomId).toBeNull();
   });
 
+  it('keeps a saved tab when boot could not reach the server', async () => {
+    harness.window.localStorage.setItem('codeman-room-tabs', JSON.stringify([{ id: ROOM_A, name: 'alpha' }]));
+    harness.app._apiJson = async () => null;
+    (harness.app as unknown as { _api: () => Promise<null> })._api = async () => null;
+
+    await harness.app.initRoomTabs();
+
+    expect(harness.app.roomTabOrder).toEqual([ROOM_A]);
+    expect(harness.window.document.querySelectorAll('.session-tab[data-room-id]')).toHaveLength(1);
+  });
+
   it('drops a room tab when the server no longer returns it', async () => {
     harness.setRooms([makeRoom(ROOM_A, 'alpha')]);
     await harness.app.openRoomTab(ROOM_A);
