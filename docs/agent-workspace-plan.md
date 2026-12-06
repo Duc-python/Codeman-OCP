@@ -529,3 +529,32 @@ Acceptance:
 - Existing attention surfaces: `src/web/screen-blocked.ts`, `src/web/public/mobile-overview.js`,
   `src/web/public/approvals-ui.js`, `src/web/routes/push-routes.ts`
 - Existing web tabs: `src/web/routes/webview-routes.ts`, `docs/web-tabs.md`
+
+## Wave 7 — shipped
+
+Wave 7 landed as four reviewable changes on top of the research commit. The workers built the
+backends and tests; the lead built the Workspace UI and merged sequentially after `tsc`, eslint,
+prettier and the targeted suites were green.
+
+| Area           | Where                                                                                                   | What shipped                                                                                                                                                                                                                                                                                                                                                      |
+| -------------- | ------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
+| Task model     | `src/tasks.ts`, `src/task-store.ts`, `src/web/routes/task-routes.ts`                                    | `backlog → working → review → done`, `blocked`, `archived`; `tasks.json` 0600 tmp+rename; create → managed worktree (`codeman/<slug>`) → session through the existing create route; one live writer per worktree; start/stop/archive with git's own dirty-tree refusal; preamble injected as the first prompt; session events drive `working`/`review`/`blocked`. |
+| Review → PR    | `src/review-comments.ts`, `src/review-pr.ts`, `src/review-checks.ts`, `src/web/routes/review-routes.ts` | Line comments confined to the session workspace; bounded focused prompt sent through the mux (text + Enter) exactly once; `gh` draft PR with argv-only execution and a copyable command when `gh` is missing/unauthenticated; checks run only with explicit `confirm: true`, bounded output, per-check timeout, process-group kill and cancel.                    |
+| Control Room   | `src/rooms.ts`, `src/room-store.ts`, `src/web/routes/room-routes.ts`, `src/cli-room*.ts`                | Typed room log (`status/request/result/decision/note`), roster, bounded digest, `room post/read/wait`, `assign` to one/all with one prompt line, Markdown export, report mirroring from `codeman agent report` and auto-reports.                                                                                                                                  |
+| Attention feed | `src/web/attention*.ts`, `src/web/routes/attention-routes.ts`, `src/web/public/attention-ui.js`         | Persisted items (`approval`, `question`, `review`, `failed-check`, `report`, `rate-limit`, `share`, `error`) with read/snooze state, 30-day/500-item bounds, approval staleness sweep, header bell + drawer, phone Activity button, push `attentionId`/`url` deep links, `attention:item                                                                          | updated` SSE routed to the owner. |
+| Workspace UI   | `src/web/public/tasks-ui.js`, `rooms-ui.js`, `src/web/public/index.html`                                | One Workspace modal with Tasks/Rooms tabs: status groups, filters, keyboard-accessible rows, task detail (goal, branch, worktree, session links, token/cost roll-up, start/stop/review/done/archive, draft PR), room list/log/roster, post, assign, export; full-screen on phones.                                                                                |
+| Usage          | `src/web/public/panels-ui.js`                                                                           | The plan-usage chip opens the token panel with plan windows (Claude 5h/7d, Codex 5h/7d, Copilot monthly) above the existing 7-day chart, plus a per-session tokens/cost table.                                                                                                                                                                                    |
+
+**Persistence added:** `tasks.json`, `attention.json`, `review-comments.json`, `review-pr-state.json`,
+`rooms.json` — all under the data dir, 0600, atomic tmp+rename, best-effort load.
+
+**Known follow-ups (Wave 8 candidates):**
+
+- Review editor UI (per-file comment gutter, unresolved filter, send-review button) on top of the
+  W7.2 API; checks progress/SSE instead of a single long POST.
+- Room SSE stream (the panel currently polls every 4s while open) and task ↔ room creation from a
+  room message.
+- Task-level attention items (stamp `taskId` when a task session blocks or reports) and a task
+  activity strip in the detail pane.
+- Per-pane sharing/device pairing, push actions, chat lens, checkpoints, capability registry,
+  design mode, triggers and the native shell stay deferred as planned.

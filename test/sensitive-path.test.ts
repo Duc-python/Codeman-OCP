@@ -100,6 +100,10 @@ describe('isSensitivePath', () => {
       ['codeman intents on a named instance', `${HOME}/.codeman-beta/intents.json`],
       ['codeman agent inbox snapshot', `${HOME}/.codeman/agent-inbox.json`],
       ['codeman control room messages', `${HOME}/.codeman/rooms.json`],
+      ['codeman workspace tasks', `${HOME}/.codeman/tasks.json`],
+      ['codeman attention feed', `${HOME}/.codeman/attention.json`],
+      ['codeman review comments', `${HOME}/.codeman/review-comments.json`],
+      ['codeman review PR state', `${HOME}/.codeman/review-pr-state.json`],
       // The edit history stores hold every diff an agent wrote (keys and .env
       // contents included): 0600 and kept out of /api/search like intents.json.
       ['codeman edit history store', `${HOME}/.codeman/edit-history/s1.json`],

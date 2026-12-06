@@ -115,6 +115,13 @@ const SENSITIVE_PATTERNS: RegExp[] = [
   // Control Room messages (rooms.json): typed agent/human text, written 0600 and
   // kept out of /api/search for the same reason as the inbox snapshot.
   /\/\.codeman[^/]*\/rooms\.json$/,
+  // Workspace tasks (goals, worktree paths), the persisted attention feed
+  // (session/report one-liners) and the review stores (comments quote the diff;
+  // PR state names the branch and URL). Same 0600 rule, same search exclusion.
+  /\/\.codeman[^/]*\/tasks\.json$/,
+  /\/\.codeman[^/]*\/attention\.json$/,
+  /\/\.codeman[^/]*\/review-comments\.json$/,
+  /\/\.codeman[^/]*\/review-pr-state\.json$/,
   // The edit history panel's stores (edit-history-store.ts) hold every diff an
   // agent wrote, keys and .env contents included; written 0600 and kept out of
   // /api/search for the same reason as intents.json.

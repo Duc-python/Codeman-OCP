@@ -34,7 +34,11 @@ const PHONE_WIDTH = 393;
 // Its per-device setting still defaults off on a handheld. With the blanket phone
 // hide gone, that default and the startup hide are the whole lock, so both are
 // pinned below ("File Viewer on a phone: off until it is switched on").
-const MOBILE_VISIBLE_ALLOWLIST = new Set<string>(['btn-file-viewer']);
+//
+// Workspace Tasks stays on phones: the workspace modal is a full-screen sheet there
+// (styles.css @media 760px) and the header button is its only entry — the Ctrl+K
+// palette browses sessions, not tasks.
+const MOBILE_VISIBLE_ALLOWLIST = new Set<string>(['btn-file-viewer', 'btn-tasks']);
 
 // Buttons we expect to STAY hidden on phones — an explicit lock so a future edit
 // that removes a hide rule fails loudly (not silently). The attachments button is
@@ -226,7 +230,9 @@ describe('File Viewer on a phone: off until it is switched on (#759)', () => {
         if (decl.value.trim() === 'none' && decl.important) hidesAtStartup = true;
       });
     });
-    expect(hidesAtStartup, 'mobile.css must keep .btn-file-viewer in its html.mobile-init display:none rule').toBe(true);
+    expect(hidesAtStartup, 'mobile.css must keep .btn-file-viewer in its html.mobile-init display:none rule').toBe(
+      true
+    );
   });
 });
 
