@@ -95,6 +95,11 @@ interface SessionListenerDeps {
   /** The synced `autoNameSessions` setting, read fresh so a flip applies to the next prompt. */
   isAutoNameEnabled(): Promise<boolean>;
   /**
+   * Workspace Tasks: the session's own activity signals drive the task status machine.
+   * Keep-alive turns are filtered here, before the store sees them.
+   */
+  taskEvent?(session: Session, event: 'working' | 'turn-complete' | 'blocked' | 'exit'): void;
+  /**
    * Re-evaluate the prompt-cache keep-warm when the session goes idle: a turn just ended
    * (its cache report may already be in), and after a restart this is the first moment the
    * recovered pane is attached, so the restored report can arm its timer.
@@ -197,6 +202,7 @@ export function createSessionListeners(session: Session, deps: SessionListenerDe
       // burning the caller's entire timeout learning nothing.
       sessionWaits.notifySignal(session.id, 'exit');
       sessionWaits.cancelAll(session.id);
+      deps.taskEvent?.(session, 'exit');
       approvalInbox.resolveForSession(session.id, 'session_ended');
       getLifecycleLog().log({
         event: 'exit',
@@ -249,6 +255,8 @@ export function createSessionListeners(session: Session, deps: SessionListenerDe
     /** Broadcasts `session:working` — Claude started processing */
     working: () => {
       sessionWaits.notifySignal(session.id, 'working');
+      // A keep-alive turn is Codeman's own, not the task's work.
+      if (!session.keepAliveTurnActive) deps.taskEvent?.(session, 'working');
       // An idle-prompt inbox item means "composer is waiting"; any working
       // transition means input arrived, so the item is moot. ONLY the idle
       // kind: `working` is heuristic and can flap mid-turn, so clearing a
@@ -285,6 +293,9 @@ export function createSessionListeners(session: Session, deps: SessionListenerDe
     /** Broadcasts `session:idle` — Claude finished processing, waiting for input */
     idle: () => {
       sessionWaits.notifySignal(session.id, 'idle');
+      // Only a turn that actually ended moves a task to review; a CLI that idles on boot
+      // has not done any work yet. A keep-alive turn is Codeman's own.
+      if (!session.keepAliveTurnActive && session.hasCompletedTurn) deps.taskEvent?.(session, 'turn-complete');
       deps.broadcast(SseEvent.SessionIdle, { id: session.id, ...(session.keepAliveTurnActive && { keepAlive: true }) });
       deps.broadcastSessionStateDebounced(session.id);
       // Read the finished turn before anything that can start the next one. The
@@ -345,6 +356,7 @@ export function createSessionListeners(session: Session, deps: SessionListenerDe
     blockedChanged: (blocked: boolean, frame: string | null) => {
       if (blocked) {
         screenBlockedItemId = raiseScreenBlocked(session, deps, frame);
+        deps.taskEvent?.(session, 'blocked');
       } else {
         clearScreenBlocked(session.id, screenBlockedItemId);
         screenBlockedItemId = null;

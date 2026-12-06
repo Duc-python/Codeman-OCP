@@ -5,7 +5,7 @@
  * and referenced by the frontend (`SSE_EVENTS` in `constants.js`).
  * Both files MUST be kept in sync.
  *
- * 165 event constants organized by category:
+ * 166 event constants organized by category:
  * - **Core** (1): init
  * - **Transport** (1): sse:heartbeat
  * - **Session lifecycle** (25): created, updated, deleted, terminal, idle, working, ...
@@ -13,6 +13,7 @@
  * - **Session: Bash tools** (3): bashToolStart, bashToolEnd, bashToolsUpdate
  * - **Session: Plan** (4): planTaskUpdate, planCheckpoint, planRollback, planTaskAdded
  * - **Tasks** (4): created, completed, failed, updated
+ * - **Workspace tasks** (1): changed (a first-class Task was created/edited/started/stopped/archived)
  * - **Mux** (4): created, killed, died, statsUpdated
  * - **Remote auto-reconnect / wake** (5): sessionDropped, sessionReconnected, reconnectExhausted, hostWaking, hostWakeFailed
  * - **Respawn** (24): stateChanged, cycleStarted/Completed, step*, aiCheck*, planCheck*, timer*, log, ...
@@ -172,6 +173,11 @@ export const TaskCompleted = 'task:completed' as const;
 export const TaskFailed = 'task:failed' as const;
 /** Background task state updated. */
 export const TaskUpdated = 'task:updated' as const;
+
+// ─── Workspace tasks ─────────────────────────────────────────────────────────
+
+/** A first-class workspace Task was created, edited, started, stopped or archived. */
+export const WorkspaceTaskChanged = 'workspaceTask:changed' as const;
 
 // ─── Mux (tmux) ──────────────────────────────────────────────────────────────
 
@@ -579,6 +585,7 @@ export const SseEvent = {
   TaskCompleted,
   TaskFailed,
   TaskUpdated,
+  WorkspaceTaskChanged,
 
   // Mux
   MuxCreated,

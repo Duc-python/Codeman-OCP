@@ -25,6 +25,7 @@ import { MIN_MATCH_LENGTH, MAX_MATCH_LENGTH } from '../config/agent-wait.js';
 import { MAX_WAKE_MACS } from '../config/remote-wake-limits.js';
 import { MAX_INPUT_LENGTH } from '../config/terminal-limits.js';
 import { MAX_MESSAGE_BYTES } from './agent-inbox.js';
+import { MAX_TASK_DEFINITION_LENGTH, MAX_TASK_GOAL_LENGTH, MAX_TASK_TITLE_LENGTH } from '../tasks.js';
 import { enabledCliIds, enabledClis } from '../config/cli-registry/registry.js';
 import { isOpenCodeOnly } from '../opencode-only.js';
 import type { SessionMode } from '../types.js';
@@ -933,6 +934,48 @@ export const CreateWorktreeSchema = z.object({
 export const RemoveWorktreeQuerySchema = z.object({
   /** Also `git branch -d` the worktree's branch (never `-D`). */
   deleteBranch: z.enum(['true', 'false', '1', '0']).optional(),
+});
+
+// ========== Workspace Tasks ==========
+
+const taskStatusSchema = z.enum(['backlog', 'working', 'review', 'blocked', 'done', 'archived']);
+
+/** POST /api/tasks: create a task, optionally starting its worktree + session. */
+export const CreateTaskSchema = z.object({
+  title: z.string().min(1).max(MAX_TASK_TITLE_LENGTH),
+  goal: z.string().min(1).max(MAX_TASK_GOAL_LENGTH),
+  caseName: z
+    .string()
+    .regex(/^[a-zA-Z0-9_-]+$/, 'Invalid case name format. Use only letters, numbers, hyphens, underscores.'),
+  /** Start point for the task branch; default HEAD. */
+  baseBranch: z.string().min(1).max(200).optional(),
+  /** Explicit managed worktree name; default a slug of the title. */
+  worktreeName: worktreeNameSchema.optional(),
+  definitionOfDone: z.string().max(MAX_TASK_DEFINITION_LENGTH).optional(),
+  /** Create the worktree and start the first session in one request. */
+  start: z.boolean().optional(),
+  /** CLI the task's sessions run; default the install's default agent. */
+  cli: sessionModeSchema().optional(),
+  model: z.string().max(100).optional(),
+});
+
+/** PATCH /api/tasks/:id: human edits and explicit legal status transitions. */
+export const UpdateTaskSchema = z
+  .object({
+    title: z.string().min(1).max(MAX_TASK_TITLE_LENGTH).optional(),
+    goal: z.string().min(1).max(MAX_TASK_GOAL_LENGTH).optional(),
+    status: taskStatusSchema.optional(),
+    definitionOfDone: z.string().max(MAX_TASK_DEFINITION_LENGTH).optional(),
+  })
+  .refine((value) => Object.keys(value).length > 0, { message: 'At least one field is required.' });
+
+/** GET /api/tasks: status/case filters (ownership is applied server-side). */
+export const TaskListQuerySchema = z.object({
+  status: taskStatusSchema.optional(),
+  caseName: z
+    .string()
+    .regex(/^[a-zA-Z0-9_-]+$/, 'Invalid case name format. Use only letters, numbers, hyphens, underscores.')
+    .optional(),
 });
 
 const RemoteCommandOverridesSchema = z

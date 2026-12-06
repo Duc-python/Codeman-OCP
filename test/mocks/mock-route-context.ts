@@ -69,6 +69,9 @@ export function createMockRouteContext(options?: {
     // on SessionPort, but the real route context always binds it, so the shared mock must
     // carry it too (test/mocks/mock-route-context-completeness.test.ts).
     wakeInboxForSession: vi.fn(),
+    // Workspace Tasks: the real route context binds this; optional on SessionPort, so the
+    // completeness test still expects the shared mock to offer it.
+    taskSessionEvent: vi.fn(),
     setupSessionListeners: vi.fn(async () => {}),
     persistSessionState: vi.fn(),
     persistSessionStateNow: vi.fn(),
