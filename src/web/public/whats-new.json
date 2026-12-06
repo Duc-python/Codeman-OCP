@@ -1,13 +1,8 @@
 {
-  "version": "1.52.1",
+  "version": "1.53.0",
   "highlights": [
-    "Claude sessions start when Codeman runs as root (#863)",
-    "Multi-user mode can sign people in through a reverse proxy (#854, experimental)",
-    "A chat view for Claude sessions (#859, first part, opt-in)",
-    "Codex sessions can open the files they link in Codeman's preview (#850, opt-in)",
-    "Prompt uploads take `.html` and `.htm` (#869, from #868)",
-    "Markdown table columns no longer shrink to one letter per line (#866)",
-    "The installer gets past sudo in a headless run (#863)",
-    "Mac app: a server tab can be dragged into the last place"
+    "OpenCode can run through OCP's proxy pool, with automatic quota rotation",
+    "OCP rotation now resumes reliably after an OpenCode respawn",
+    "New OCP OpenCode sessions are now created by OpenCode's own server"
   ]
 }

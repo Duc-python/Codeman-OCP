@@ -1,6 +1,6 @@
 {
   "name": "aicodeman",
-  "version": "1.52.1",
+  "version": "1.53.0",
   "description": "Codeman-OCP: self-hosted mission control for AI coding agents, with OpenCode free-tier sessions through OCP (proxy rotation, server-created sessions, automatic continue).",
   "mcpName": "io.github.Duc-python/codeman-ocp",
   "type": "module",

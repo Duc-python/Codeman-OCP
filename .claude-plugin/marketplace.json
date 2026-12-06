@@ -10,14 +10,21 @@
       "name": "codeman",
       "source": "./plugins/codeman",
       "description": "Drive Codeman from inside a Claude Code session: spawn worker sessions, prompt them, wait for them, read their answers, clean up. Acts inside a Codeman-managed session; outside one it only reads saved Codex conversations offline.",
-      "version": "1.52.1",
+      "version": "1.53.0",
       "author": {
         "name": "Duc-python",
         "url": "https://github.com/Duc-python"
       },
       "homepage": "https://github.com/Duc-python/Codeman-OCP#readme",
       "category": "productivity",
-      "keywords": ["codeman", "orchestration", "multi-agent", "session-manager", "tmux", "claude-code"]
+      "keywords": [
+        "codeman",
+        "orchestration",
+        "multi-agent",
+        "session-manager",
+        "tmux",
+        "claude-code"
+      ]
     }
   ]
 }

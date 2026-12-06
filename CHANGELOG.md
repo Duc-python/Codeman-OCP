@@ -1,5 +1,29 @@
 # aicodeman
 
+## 1.53.0
+
+### Minor Changes
+
+- 04e8fe9: **OpenCode can run through OCP's proxy pool, with automatic quota rotation.** With the new OCP settings on (Settings → OpenCode via OCP), every local OpenCode session launches as `ocp tui`, pinned to one proxy key from the pool; the proxy URL and its credentials stay inside `ocp` and never reach Codeman, the browser or `state.json`. When a turn hits OpenCode's free-usage wall or a dead proxy, Codeman reports the proxy to OCP, picks the next one, respawns the same `ses_<id>` conversation and sends a configurable resume prompt (default `continue`). A pool-wide cooldown shows a retry time and retries at the earliest expiry instead of looping; a missing binary or an empty pool refuses the launch with a 503 and a `ocp doctor` hint rather than silently running OpenCode direct. The settings page also offers an OpenCode-only mode that hides other run modes and makes the API refuse them. New API: `GET /api/ocp/status` and `POST /api/sessions/:id/rotate-proxy`. Requires OCP 1.1.0 or newer (`npm i -g oc-quota`).
+
+### Patch Changes
+
+- e4848b0: **OCP rotation now resumes reliably after an OpenCode respawn.** OpenCode 2.4.5 changed the
+  free-tier wall to `You've used today's free messages…`, which is now detected alongside the
+  old wording. A respawn replays the previous transcript, so quota detection stays off until
+  the resume prompt is sent, and the readiness check waits for the composer's bottom edge
+  (`╹`) rather than a `┃` bar that also appears in the replayed history. Detections use a
+  stable `kind:phrase` key, so repaints no longer burn the rotation budget; each new proxy's
+  wall can schedule the next budget-limited rotation, and the resume prompt is actually
+  submitted (`continue` appears in the OpenCode session).
+- 3cea2f8: **New OCP OpenCode sessions are now created by OpenCode's own server.** A session id supplied
+  with `--session` is created client-side, and OpenCode's free tier rejects it with
+  `provider.free-limit` before the first reply on every proxy. Codeman now runs
+  `opencode --standalone api POST /api/session` before the TUI starts, stores the returned
+  `ses_…` id in `openCodeConfig.continueSession`, and resumes that id across restarts and proxy
+  rotations. The legacy deterministic id remains as a fallback when the pre-create call fails
+  or when resuming from history.
+
 ## 1.52.1
 
 ### Patch Changes
