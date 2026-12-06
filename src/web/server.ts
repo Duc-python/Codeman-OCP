@@ -63,6 +63,7 @@ import { RespawnController, RespawnConfig } from '../respawn-controller.js';
 import type { TerminalMultiplexer } from '../mux-interface.js';
 import { createMultiplexer } from '../mux-factory.js';
 import { getStore } from '../state-store.js';
+import { TaskStore } from '../task-store.js';
 import { TabLayoutService, type SessionPlacementHint } from '../tab-layout-service.js';
 import type { TabLayout } from '../tab-layout.js';
 import { ownerLayoutKey } from '../tab-layout-persistence.js';
@@ -244,6 +245,7 @@ import {
   registerSystemRoutes,
   registerCaseRoutes,
   registerWorktreeRoutes,
+  registerTaskRoutes,
   registerSessionRoutes,
   registerAgentSessionRoutes,
   registerRespawnRoutes,
@@ -576,6 +578,8 @@ export class WebServer extends EventEmitter {
    * session without a parent returns before any setting, transcript or inbox read.
    */
   private readonly autoReport: AutoReportService;
+  /** Workspace Tasks (`tasks.json`); in-memory in test mode. */
+  private readonly taskStore: TaskStore;
 
   /** Build the service in the constructor, after `testMode` is known. */
   private createAutoReport(testMode: boolean): AutoReportService {
@@ -764,6 +768,10 @@ export class WebServer extends EventEmitter {
     this.basePath = normalizeBasePath(basePath || process.env.CODEMAN_BASE_URL);
     this.testMode = testMode;
     this.autoReport = this.createAutoReport(testMode);
+    this.taskStore = new TaskStore({
+      testMode,
+      onChange: (task) => this.broadcast(SseEvent.WorkspaceTaskChanged, { task }),
+    });
     this.allowUnauthenticatedNetwork =
       allowUnauthenticatedNetwork || isExplicitlyEnabled(process.env.CODEMAN_ALLOW_UNAUTHENTICATED_NETWORK);
     this.allowUnauthenticatedTunnel = allowUnauthenticatedTunnel;
@@ -1103,6 +1111,9 @@ export class WebServer extends EventEmitter {
       discardPartiallyBuiltSession: this.discardPartiallyBuiltSession.bind(this),
       getSessionStateWithRespawn: this.getSessionStateWithRespawn.bind(this),
       wakeInboxForSession: this.wakeInboxForSession.bind(this),
+      /** Workspace Tasks: hook/listener signals drive the task status machine. */
+      taskSessionEvent: (sessionId: string, event: 'working' | 'turn-complete' | 'blocked' | 'exit') =>
+        this.taskStore.noteSessionEvent(sessionId, event),
       // EventPort
       broadcast: this.broadcast.bind(this),
       sendPushNotifications: this.sendPushNotifications.bind(this),
@@ -1543,6 +1554,7 @@ export class WebServer extends EventEmitter {
     // The registry's lifetime is the server's: it drops per-session wake state on every
     // cleanup path and resolves in-flight wakes on shutdown.
     this.remoteWake = registerSessionRoutes(this.app, ctx);
+    registerTaskRoutes(this.app, ctx, { tasks: this.taskStore });
     // The routes' ctx is a separate object: take the last-response reader they registered on it (Discord alerts).
     this.lastResponseFor = (ctx as { lastResponseFor?: WebServer['lastResponseFor'] }).lastResponseFor;
     registerAgentSessionRoutes(this.app, ctx);
@@ -2459,6 +2471,8 @@ export class WebServer extends EventEmitter {
       keepWarmSchedule: (id: string) => void this.keepWarmService.schedule(id),
       autoReport: (session: Session) => this.autoReportForSession(session),
       inboxWake: (session: Session) => this.wakeInboxForSession(session),
+      taskEvent: (session: Session, event: 'working' | 'turn-complete' | 'blocked' | 'exit') =>
+        this.taskStore.noteSessionEvent(session.id, event),
       batchTerminalData: this.batchTerminalData.bind(this),
       batchTaskUpdate: this.batchTaskUpdate.bind(this),
       broadcastSessionStateDebounced: this.broadcastSessionStateDebounced.bind(this),

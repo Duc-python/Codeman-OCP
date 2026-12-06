@@ -1900,6 +1900,9 @@ const SSE_EVENTS = {
   TASK_FAILED: 'task:failed',
   TASK_UPDATED: 'task:updated',
 
+  // Workspace tasks
+  WORKSPACE_TASK_CHANGED: 'workspaceTask:changed',
+
   // Mux (tmux)
   MUX_CREATED: 'mux:created',
   MUX_KILLED: 'mux:killed',

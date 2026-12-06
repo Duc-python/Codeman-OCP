@@ -122,6 +122,22 @@ export function registerHookEventRoutes(
       sessionWaits.notifySignal(sessionId, 'blocked');
     }
 
+    // Workspace Tasks: the same definitive signals drive the task status machine. `stop` and
+    // the 60-second idle prompt are the end of a turn; a dialog is blocked; any prompt start
+    // (or a resumed dialog) is working. `done` is never set here.
+    const taskEvent =
+      event === 'stop' || event === 'idle_prompt'
+        ? 'turn-complete'
+        : event === 'permission_prompt' || event === 'elicitation_dialog'
+          ? 'blocked'
+          : event === 'prompt_submitted' ||
+              event === 'agent_working' ||
+              event === 'elicitation_complete' ||
+              event === 'elicitation_response'
+            ? 'working'
+            : null;
+    if (taskEvent) ctx.taskSessionEvent?.(sessionId, taskEvent);
+
     // Signal the respawn controller based on hook event type
     const controller = ctx.respawnControllers.get(sessionId);
     if (controller) {
