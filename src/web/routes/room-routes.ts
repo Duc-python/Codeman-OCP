@@ -53,7 +53,7 @@ import {
   ROOM_ID_PREFIX_LENGTH,
   type Room,
   type RoomMemberState,
-  type RoomMessageKind,
+  type RoomChangeEvent,
   type RoomStore,
   type RoomWaitResult,
 } from '../../rooms.js';
@@ -73,14 +73,10 @@ export interface RoomRouteContext extends SessionPort {
  * The minimal event a room mutation broadcasts. It never carries message text:
  * rooms are owner-scoped but the SSE bus is not, so a client re-fetches the room
  * under its own ACL. `taskId` is deliberately omitted too; the refetch has it.
+ * Defined in `rooms.ts` so the store's mirror hook emits the same shape without
+ * importing the web layer; re-exported here for route consumers.
  */
-export interface RoomChangeEvent {
-  roomId: string;
-  messageId?: string;
-  from?: string;
-  kind?: RoomMessageKind;
-  at?: number;
-}
+export type { RoomChangeEvent };
 
 /**
  * Wiring seams kept out of the route context: the broadcast callback (the

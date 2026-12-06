@@ -81,9 +81,9 @@ export interface RoomMessage {
 }
 
 /**
- * The minimal room-change payload the SSE bus carries. The route module keeps a
- * structurally identical copy; this one lets the store expose a mirror hook
- * without importing the web layer. It never contains message text.
+ * The minimal room-change payload the SSE bus carries. It lives here so the
+ * store's mirror hook can emit it without importing the web layer. It never
+ * contains message text.
  */
 export interface RoomChangeEvent {
   roomId: string;
