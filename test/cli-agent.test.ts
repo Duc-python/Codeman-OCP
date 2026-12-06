@@ -814,6 +814,7 @@ describe('agent inbox verbs', () => {
       `POST /api/v1/sessions/${OTHER}/input`,
     ]);
     expect(deps.calls[0].body).toEqual({ text: 'all green' });
+    expect(deps.calls[0].headers).toEqual({ 'X-Codeman-Agent-Report': '1' });
     expect((deps.calls[1].body as { input: string }).input).toBe(`${INBOX_WAKE_NUDGE}\r`);
     expect(deps.out.join('')).toMatch(/report posted to 94990c6d \(1 pending, 1 unseen, lead woken\)/);
   });
@@ -868,6 +869,8 @@ describe('agent inbox verbs', () => {
     expect(await agentPost(deps, { id: SELF, text: 'remember this', wake: false })).toBe(EXIT.ok);
     expect(deps.calls).toHaveLength(1);
     expect(deps.calls[0].path).toBe(`/api/v1/sessions/${SELF}/inbox`);
+    // Only `report` mirrors into rooms; ordinary mail carries no report marker.
+    expect(deps.calls[0].headers).toBeUndefined();
   });
 
   it('report refuses a self target, with or without a wake, and after resolving a prefix', async () => {
