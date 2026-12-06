@@ -213,6 +213,10 @@
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
           <span class="approvals-badge" id="approvalsBadge">0</span>
         </button>
+        <button class="btn-icon-header btn-attention btn-attention--hidden" id="attentionBtn" onclick="app.toggleAttentionDrawer()" title="Attention feed" aria-label="Open attention feed" aria-expanded="false">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/><circle cx="20" cy="4" r="2.2" fill="currentColor" stroke="none"/></svg>
+          <span class="attention-badge" id="attentionBadge">0</span>
+        </button>
         <button class="btn-icon-header btn-readmymind btn-readmymind--hidden" id="readMyMindBtn" onclick="app.openReadMyMind()" title="Read My Mind: predict your next prompt" aria-label="Predict my next prompt"><span class="readmymind-icon" aria-hidden="true">🧠</span></button>
         <button class="btn-icon-header btn-attachments-history btn-attachments-history--hidden" id="attachmentsHistoryBtn" onclick="app.toggleAttachmentHistory()" title="Attachments" aria-label="Open attachment history" aria-expanded="false">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
@@ -4673,6 +4677,20 @@
     <div class="approvals-list"></div>
   </div>
 
+  <div class="attention-drawer" id="attentionDrawer" role="complementary" aria-label="Attention feed">
+    <div class="attention-header">
+      <div>
+        <div class="attention-title">Attention</div>
+        <div class="attention-subtitle">Reports, questions and errors across all sessions</div>
+      </div>
+      <div class="attention-head-actions">
+        <button class="btn-toolbar btn-sm" onclick="app.markAllAttentionRead()">Mark all read</button>
+        <button class="attention-close" onclick="app.closeAttentionDrawer()" title="Close" aria-label="Close attention feed">✕</button>
+      </div>
+    </div>
+    <div class="attention-list" id="attentionList"></div>
+  </div>
+
   <script defer src="constants.js"></script>
   <script defer src="i18n.js"></script>
   <script defer src="mobile-handlers.js"></script>
@@ -4705,6 +4723,7 @@
   <script defer src="readmymind-ui.js"></script>
   <script defer src="ultracode-panel.js"></script>
   <script defer src="approvals-ui.js"></script>
+  <script defer src="attention-ui.js"></script>
   <script defer src="reboot-restore-ui.js"></script>
   <script defer src="admin-ui.js"></script>
   <script defer src="session-ui.js"></script>

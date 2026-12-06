@@ -1422,6 +1422,21 @@ export const ApprovalAnswerSchema = z
   .strict();
 
 /**
+ * POST /api/attention/:id/snooze — minutes the item stays out of the bell. The
+ * route clamps again to MAX_SNOOZE_MINUTES (7 days); this bound is the JSON
+ * contract, not a second policy.
+ */
+export const AttentionSnoozeSchema = z
+  .object({
+    minutes: z
+      .number()
+      .int()
+      .min(1)
+      .max(7 * 24 * 60),
+  })
+  .strict();
+
+/**
  * Body of PUT /api/sessions/:id/intent (Read My Mind). The 8192 cap mirrors
  * MAX_GOALS_CHARS in intent-store.ts.
  */

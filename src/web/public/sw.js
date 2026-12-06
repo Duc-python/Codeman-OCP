@@ -172,7 +172,7 @@ self.addEventListener('push', (event) => {
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
 
-  const { sessionId, approvalId, url } = event.notification.data || {};
+  const { sessionId, approvalId, url, attentionId } = event.notification.data || {};
   const targetUrl = url || B('/');
   const action = event.action || null;
 
@@ -196,10 +196,10 @@ self.addEventListener('notificationclick', (event) => {
     return;
   }
 
-  event.waitUntil(openOrFocus(sessionId, action, approvalId, targetUrl));
+  event.waitUntil(openOrFocus(sessionId, action, approvalId, targetUrl, attentionId));
 });
 
-function openOrFocus(sessionId, action, approvalId, targetUrl) {
+function openOrFocus(sessionId, action, approvalId, targetUrl, attentionId) {
   return self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
     // Try to find an existing Codeman tab
     for (const client of clients) {
@@ -209,6 +209,7 @@ function openOrFocus(sessionId, action, approvalId, targetUrl) {
           sessionId,
           approvalId,
           action,
+          attentionId,
         });
         return client.focus();
       }

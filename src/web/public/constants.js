@@ -1950,6 +1950,10 @@ const SSE_EVENTS = {
   APPROVAL_UPDATED: 'approval:updated',
   APPROVAL_RESOLVED: 'approval:resolved',
 
+  // Attention feed
+  ATTENTION_ITEM: 'attention:item',
+  ATTENTION_UPDATED: 'attention:updated',
+
   // Custom Model Endpoint Profiles
   CUSTOM_MODEL_SWAPPED_OUT: 'custom-model:swapped-out',
 

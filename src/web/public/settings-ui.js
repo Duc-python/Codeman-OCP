@@ -211,11 +211,14 @@ Object.assign(CodemanApp.prototype, {
       // Listen for messages from service worker (notification clicks)
       navigator.serviceWorker.addEventListener('message', (event) => {
         if (event.data?.type === 'notification-click') {
-          const { sessionId, action, approvalId } = event.data;
+          const { sessionId, action, approvalId, attentionId } = event.data;
           if (action) {
             // Approve/Deny action buttons on a push: answer via the
             // Approvals Inbox instead of just focusing the session.
             this.handleNotificationAction?.(action, approvalId, sessionId);
+          } else if (attentionId && this.openAttentionItem) {
+            // Deep link straight to the feed item (which selects its session).
+            void this.openAttentionItem(attentionId);
           } else if (sessionId && this.sessions.has(sessionId)) {
             this.selectSession(sessionId);
           }
@@ -5836,6 +5839,7 @@ Object.assign(CodemanApp.prototype, {
     this.closeAppSettings();
     this.cancelCloseSession();
     this.closeTokenStats();
+    this.closeAttentionDrawer?.();
     document.getElementById('monitorPanel').classList.remove('open');
     // Collapse subagents panel (don't hide it permanently)
     const subagentsPanel = document.getElementById('subagentsPanel');

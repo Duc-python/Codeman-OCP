@@ -13391,6 +13391,199 @@ html:is([data-skin="paper-gray"], [data-skin="solarized-light"], [data-skin="cat
   color: var(--text);
 }
 
+/* ─── Attention feed (persisted bell/drawer, attention-ui.js) ─────────────── */
+.btn-attention {
+  display: inline-flex !important;
+  position: relative;
+}
+.btn-attention.btn-attention--hidden {
+  display: none !important;
+}
+.attention-badge {
+  position: absolute;
+  top: 2px;
+  right: 1px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 0.6rem;
+  font-weight: 700;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+/* Same shell as the Approvals drawer so the two never fight over the edge. */
+.attention-drawer {
+  position: fixed;
+  top: var(--header-height);
+  right: 0;
+  width: 420px;
+  max-width: calc(100vw - 24px);
+  height: calc(100vh - var(--header-height) - var(--toolbar-height));
+  height: calc(100dvh - var(--header-height) - var(--toolbar-height));
+  background: var(--floating-bg);
+  border-left: 1px solid var(--border);
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  transform: translateX(100%);
+  transition: transform 0.18s ease;
+  box-shadow: -10px 0 28px rgba(0, 0, 0, 0.36);
+}
+.attention-drawer.open {
+  transform: translateX(0);
+}
+.attention-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.attention-title {
+  color: var(--text);
+  font-size: 0.9rem;
+  font-weight: 650;
+}
+.attention-subtitle {
+  margin-top: 2px;
+  color: var(--text-dim);
+  font-size: 0.68rem;
+}
+.attention-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.attention-close {
+  background: none;
+  border: none;
+  color: var(--text-dim);
+  font-size: 0.9rem;
+  cursor: pointer;
+  padding: 4px 8px;
+}
+.attention-close:hover {
+  color: var(--text);
+}
+.attention-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px;
+}
+.attention-empty {
+  color: var(--text-dim);
+  font-size: 0.78rem;
+  text-align: center;
+  padding: 24px 8px;
+}
+.attention-group-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-dim);
+  font-size: 0.66rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 8px 2px 4px;
+}
+.attention-group-label span {
+  color: var(--accent-hover);
+}
+.attention-card {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px;
+  margin-bottom: 8px;
+  background: var(--bg-secondary, rgba(255, 255, 255, 0.02));
+}
+.attention-card.unread {
+  border-left: 2px solid var(--accent);
+}
+.attention-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.attention-kind-badge {
+  font-size: 0.62rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #6b7280;
+  color: #fff;
+}
+.attention-kind-approval .attention-kind-badge {
+  background: var(--accent);
+}
+.attention-kind-question .attention-kind-badge {
+  background: #d97706;
+}
+.attention-kind-error .attention-kind-badge,
+.attention-kind-failed-check .attention-kind-badge {
+  background: var(--error, #e5484d);
+}
+.attention-kind-report .attention-kind-badge {
+  background: #2563eb;
+}
+.attention-session {
+  color: var(--text);
+  font-size: 0.78rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.attention-age {
+  margin-left: auto;
+  color: var(--text-dim);
+  font-size: 0.68rem;
+}
+.attention-card-title {
+  color: var(--text);
+  font-size: 0.8rem;
+  margin-bottom: 3px;
+}
+.attention-card-summary {
+  color: var(--text-dim);
+  font-size: 0.74rem;
+  word-break: break-word;
+  margin-bottom: 6px;
+}
+.attention-snoozed {
+  color: var(--text-dim);
+  font-size: 0.68rem;
+  font-style: italic;
+  margin-bottom: 6px;
+}
+.attention-card-actions {
+  display: flex;
+  gap: 12px;
+}
+.attention-link {
+  background: none;
+  border: none;
+  color: var(--text-dim);
+  font-size: 0.68rem;
+  cursor: pointer;
+  padding: 0;
+  text-decoration: underline;
+}
+.attention-link:hover {
+  color: var(--text);
+}
+
 /* "Attachments" header button — opt-in (App Settings → Display), hidden by
    default. Same pattern as the response viewer: a base inline-flex !important so
    an inline style can't override it, and a more-specific marker rule to hide. */

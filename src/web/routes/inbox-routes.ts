@@ -44,6 +44,8 @@ import {
   waitCapacityResponse,
 } from '../route-helpers.js';
 import { agentInbox, MAX_INBOX_BYTES, MAX_MESSAGE_BYTES, MAX_MESSAGES_PER_INBOX } from '../agent-inbox.js';
+import { attentionStore } from '../attention.js';
+import { AUTO_REPORT_PREFIX } from '../agent-auto-report.js';
 import { sessionWaits, WaitCapacityError, type InboxWaitResult } from '../session-wait-registry.js';
 import { clampWaitMs } from '../../config/agent-wait.js';
 import type { SessionPort } from '../ports/index.js';
@@ -92,6 +94,22 @@ export function registerInboxRoutes(app: FastifyInstance, ctx: SessionPort): voi
     }
     // After the store, so a parked reader that wakes finds the message.
     sessionWaits.notifyInbox(id);
+    // An auto-report is a finished child turn: mirror the fixed one-liner into the
+    // attention feed too (the body stays in the inbox), so the bell/phone know a
+    // report is waiting. A lead's brief never has the prefix, so this cannot fire
+    // for a fan-out.
+    if (from && text.trimStart().startsWith(AUTO_REPORT_PREFIX)) {
+      const fromSession = ctx.sessions.get(from);
+      attentionStore.note({
+        kind: 'report',
+        title: `${fromSession?.name ?? 'An agent'} finished a turn`,
+        summary: 'Report waiting in your inbox',
+        sessionId: from,
+        sessionName: fromSession?.name,
+        owner: session.owner ?? fromSession?.owner,
+        deepLink: `#session=${from}`,
+      });
+    }
     // And, when the receiver is already idle, start the turn a scheduled check-in
     // would otherwise have to poll for. The port reads the setting; OFF is a no-op.
     ctx.wakeInboxForSession?.(session);

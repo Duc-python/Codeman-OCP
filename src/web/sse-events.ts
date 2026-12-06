@@ -412,6 +412,13 @@ export const ApprovalUpdated = 'approval:updated' as const;
 /** A pending approval left the inbox (answered, superseded, expired, ...). */
 export const ApprovalResolved = 'approval:resolved' as const;
 
+// ─── Attention feed ──────────────────────────────────────────────────────────
+
+/** A new item was written to the persisted attention feed (bell/phone). */
+export const AttentionItem = 'attention:item' as const;
+/** An item's read/snooze state changed (this or another device). */
+export const AttentionUpdated = 'attention:updated' as const;
+
 // ─── Custom Model Endpoint Profiles ──────────────────────────────────────────
 
 /**
@@ -688,6 +695,10 @@ export const SseEvent = {
   ApprovalPending,
   ApprovalUpdated,
   ApprovalResolved,
+
+  // Attention feed
+  AttentionItem,
+  AttentionUpdated,
 
   // Custom Model Endpoint Profiles
   CustomModelSwappedOut,

@@ -404,6 +404,8 @@ Object.assign(CodemanApp.prototype, {
       } else if (action === 'resume') {
         this._closeMobileOverviewRunMenu();
         void this.resumeMobileOverviewSession(target.dataset.moSession);
+      } else if (action === 'attention') {
+        this.openAttentionDrawer?.();
       } else if (action === 'more-past') {
         this._mobileOverviewShowAllPast = !this._mobileOverviewShowAllPast;
         this.renderMobileOverview();
@@ -588,6 +590,35 @@ Object.assign(CodemanApp.prototype, {
     brand.textContent = (window.CodemanI18n && window.CodemanI18n.displayName) || 'Codeman';
     brand.setAttribute('data-i18n-skip', '');
     top.appendChild(brand);
+
+    // Attention feed: the phone's one entry to the same persisted list the desktop
+    // bell shows. Always present (unlike the bell) so a report read on another
+    // device can still be found here; the count disappears at zero.
+    const activity = document.createElement('button');
+    activity.type = 'button';
+    activity.className = 'mobile-overview-activity';
+    activity.dataset.moAction = 'attention';
+    const unread = Number(this.attentionUnread) || 0;
+    const activityIcon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    activityIcon.setAttribute('viewBox', '0 0 24 24');
+    activityIcon.setAttribute('fill', 'none');
+    activityIcon.setAttribute('stroke', 'currentColor');
+    activityIcon.setAttribute('stroke-width', '2');
+    activityIcon.setAttribute('stroke-linecap', 'round');
+    activityIcon.setAttribute('stroke-linejoin', 'round');
+    activityIcon.setAttribute('aria-hidden', 'true');
+    const bell = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    bell.setAttribute('d', 'M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0');
+    activityIcon.appendChild(bell);
+    activity.appendChild(activityIcon);
+    if (unread > 0) {
+      const count = document.createElement('span');
+      count.className = 'mobile-overview-activity-count';
+      count.textContent = String(unread);
+      activity.appendChild(count);
+    }
+    activity.setAttribute('aria-label', unread > 0 ? `Attention: ${unread} waiting on you` : 'Attention feed');
+    top.appendChild(activity);
 
     // Split button carrying the TOOLBAR's own classes (`btn-toolbar btn-run
     // mode-<mode>` / `btn-run-gear`), so the per-backend gradient, border and

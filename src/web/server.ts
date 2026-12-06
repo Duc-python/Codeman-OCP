@@ -136,6 +136,8 @@ import { AutoReportService } from './agent-auto-report.js';
 import { AutoReportPersistence } from './agent-auto-report-persistence.js';
 import { AI_CHECK_MODEL } from '../config/ai-defaults.js';
 import { approvalInbox } from './approval-inbox.js';
+import { attentionStore, type AttentionKind } from './attention.js';
+import { attentionPersistence } from './attention-persistence.js';
 import { SCREEN_BLOCKED_SOURCE } from './screen-blocked.js';
 import { PromptCacheKeepWarmService } from '../prompt-cache-keepwarm.js';
 import { fetchWorkspaceOnce } from '../git-fetch.js';
@@ -236,6 +238,7 @@ import {
   registerHookEventRoutes,
   registerApprovalRoutes,
   registerInboxRoutes,
+  registerAttentionRoutes,
   registerRebootRestoreRoutes,
   registerReadMyMindRoutes,
   registerGitStatusRoutes,
@@ -617,7 +620,10 @@ export class WebServer extends EventEmitter {
         const result = agentInbox.post(parentId, fromId, text);
         // The same post-trigger the inbox route fires: a parent parked on
         // `GET …/inbox?wait` must be released by this report, not left until timeout.
-        if (result.ok) sessionWaits.notifyInbox(parentId);
+        if (result.ok) {
+          this.noteAutoReportAttention(parentId, fromId);
+          sessionWaits.notifyInbox(parentId);
+        }
         return result;
       },
       wakeInbox: (parentId) => {
@@ -821,6 +827,15 @@ export class WebServer extends EventEmitter {
     approvalInbox.onPending = (item) => this.broadcast(SseEvent.ApprovalPending, { ...item });
     approvalInbox.onUpdated = (item) => this.broadcast(SseEvent.ApprovalUpdated, { ...item });
     approvalInbox.onResolved = (info) => this.broadcast(SseEvent.ApprovalResolved, { ...info });
+
+    // Attention feed → SSE + disk. The store is process-wide; broadcasting from
+    // its change hook keeps every surface (desktop bell, phone home) in step with
+    // a write, whichever producer made it. Persistence is off in test mode so a
+    // route test can never write the developer's real attention.json.
+    attentionPersistence.setChangeListener((item, change) => {
+      this.broadcast(change === 'created' ? SseEvent.AttentionItem : SseEvent.AttentionUpdated, { ...item });
+    });
+    attentionPersistence.setEnabled(!this.testMode);
 
     // Set up mux event listeners
     this.mux.on('sessionCreated', (session) => {
@@ -1517,6 +1532,7 @@ export class WebServer extends EventEmitter {
     registerHookEventRoutes(this.app, ctx);
     registerApprovalRoutes(this.app, ctx);
     registerInboxRoutes(this.app, ctx);
+    registerAttentionRoutes(this.app);
     registerRebootRestoreRoutes(this.app, ctx);
     registerReadMyMindRoutes(this.app, ctx);
     registerGitStatusRoutes(this.app, ctx);
@@ -3149,6 +3165,7 @@ export class WebServer extends EventEmitter {
       'orchestrator:',
       'hook:',
       'approval:',
+      'attention:',
       'image:',
       'scheduled:',
       'team:',
@@ -3366,6 +3383,101 @@ export class WebServer extends EventEmitter {
   };
 
   /**
+   * Which push-worthy events also belong in the persisted attention feed, and the
+   * one line each gets. Deliberately narrower than PUSH_EVENT_MAP: `hook:stop` is
+   * "your turn finished, nothing to do", not something that needs a human, and it
+   * would fire after every single turn. Summaries are fixed phrasing plus the
+   * session name — never the event's `message` (agent-authored) or error text.
+   */
+  private static readonly ATTENTION_EVENT_MAP: Record<
+    string,
+    { kind: AttentionKind; title: string; summary: (name: string) => string; dedupeMs?: number }
+  > = {
+    [SseEvent.HookPermissionPrompt]: {
+      kind: 'approval',
+      title: 'Permission requested',
+      summary: (name) => (name ? `${name} is waiting for your approval` : 'A session is waiting for your approval'),
+    },
+    [SseEvent.HookElicitationDialog]: {
+      kind: 'question',
+      title: 'Question asked',
+      summary: (name) => (name ? `${name} needs an answer` : 'A session needs an answer'),
+    },
+    [SseEvent.HookIdlePrompt]: {
+      kind: 'question',
+      title: 'Waiting for input',
+      summary: (name) => (name ? `${name} is ready for your next prompt` : 'A session is ready for your next prompt'),
+      dedupeMs: 10 * 60 * 1000,
+    },
+    [SseEvent.SessionError]: {
+      kind: 'error',
+      title: 'Session error',
+      summary: (name) => (name ? `${name} reported an error` : 'A session reported an error'),
+      dedupeMs: 5 * 60 * 1000,
+    },
+    [SseEvent.RespawnBlocked]: {
+      kind: 'error',
+      title: 'Respawn blocked',
+      summary: (name) => (name ? `${name} could not be respawned` : 'A session could not be respawned'),
+      dedupeMs: 10 * 60 * 1000,
+    },
+    [SseEvent.SessionRespawnBreakerTripped]: {
+      kind: 'error',
+      title: 'Crash loop stopped',
+      summary: (name) => (name ? `${name} stopped after repeated crashes` : 'A session stopped after repeated crashes'),
+      dedupeMs: 10 * 60 * 1000,
+    },
+    [SseEvent.SessionRalphCompletionDetected]: {
+      kind: 'report',
+      title: 'Task complete',
+      summary: (name) => (name ? `${name} reports the task complete` : 'A session reports the task complete'),
+    },
+  };
+
+  /**
+   * Write the attention-feed twin of a push event. Fire-and-forget by design:
+   * the feed is a convenience, and a rejected item must never block the push.
+   */
+  private noteAttentionForPush(event: string, data: Record<string, unknown>): string | null {
+    const spec = WebServer.ATTENTION_EVENT_MAP[event];
+    if (!spec) return null;
+    const sessionId = typeof data.sessionId === 'string' ? data.sessionId : undefined;
+    const session = sessionId ? this.sessions.get(sessionId) : undefined;
+    const sessionName = session?.name || (typeof data.sessionName === 'string' ? data.sessionName : '');
+    const item = attentionStore.note({
+      kind: spec.kind,
+      title: spec.title,
+      summary: spec.summary(sessionName),
+      sessionId,
+      sessionName: sessionName || undefined,
+      owner: session?.owner,
+      deepLink: sessionId ? `#session=${sessionId}` : undefined,
+      dedupeKey: spec.dedupeMs ? `attention:${spec.kind}:${sessionId ?? ''}` : undefined,
+      dedupeMs: spec.dedupeMs,
+    });
+    return item?.id ?? null;
+  }
+
+  /**
+   * An auto-report is a finished child turn: put it in the parent's attention
+   * feed too, so the bell/phone know a report is waiting. Only the fixed line is
+   * mirrored; the report body stays in the inbox.
+   */
+  private noteAutoReportAttention(receiverId: string, fromSessionId: string): void {
+    const receiver = this.sessions.get(receiverId);
+    const from = this.sessions.get(fromSessionId);
+    attentionStore.note({
+      kind: 'report',
+      title: `${from?.name ?? 'An agent'} finished a turn`,
+      summary: 'Report waiting in your inbox',
+      sessionId: fromSessionId,
+      sessionName: from?.name,
+      owner: receiver?.owner ?? from?.owner,
+      deepLink: `#session=${fromSessionId}`,
+    });
+  }
+
+  /**
    * Send push notifications for a given event to all subscribed devices.
    * Only events in PUSH_EVENT_MAP trigger push. Per-subscription preferences are checked.
    * Expired subscriptions (410/404) are auto-removed.
@@ -3375,6 +3487,10 @@ export class WebServer extends EventEmitter {
   private async sendPushNotifications(event: string, data: Record<string, unknown>): Promise<void> {
     const template = WebServer.PUSH_EVENT_MAP[event];
     if (!template) return;
+
+    // The persisted feed gets the same events (except info-only ones), before the
+    // push fan-out so a failure below cannot lose the in-app alert.
+    const attentionId = this.noteAttentionForPush(event, data);
 
     const sessionName = (data.sessionName as string) || '';
     const sessionId = (data.sessionId as string) || '';
@@ -3450,6 +3566,10 @@ export class WebServer extends EventEmitter {
       body,
       tag: `codeman-${event}-${sessionId}`,
       sessionId,
+      // Attention feed item + dashboard deep link: a click on a stale notification
+      // still lands on the exact session, and an open tab opens the feed at the item.
+      attentionId: attentionId ?? undefined,
+      url: sessionId ? `#session=${sessionId}` : undefined,
       // Approvals Inbox item id: lets sw.js answer an Approve/Deny action
       // click directly (POST /api/approvals/:id/answer) with no tab open.
       // Gated on the opt-in setting together with the action buttons.
@@ -3680,6 +3800,9 @@ export class WebServer extends EventEmitter {
       // route can answer. Pruned against the restored sessions in finalizeRestoredState.
       const restoredMail = agentInboxPersistence.load(await this.getAgentInboxPersistEnabled());
       if (restoredMail > 0) console.log(`[AgentInbox] restored ${restoredMail} pending message(s)`);
+      // Attention history/read state (always on), pruned to the retention window.
+      const restoredAttention = attentionPersistence.load();
+      if (restoredAttention > 0) console.log(`[Attention] restored ${restoredAttention} item(s)`);
       const restored = await this.restoreMuxSessions();
       await this.finalizeRestoredState(restored);
       void this.discordBridge
@@ -4947,6 +5070,7 @@ export class WebServer extends EventEmitter {
     // A post within the debounce window before shutdown would otherwise not reach disk.
     // Flushed again after `app.close()` below, for a post that lands in between.
     agentInboxPersistence.flush();
+    attentionPersistence.flush();
     // Same reason as `cancelEverything` above: an in-flight wake is awaited by a request,
     // and `app.close()` (at the end of this method) does not abort in-flight requests,
     // so without this a restart during a wake waits out the readiness poll.
@@ -5107,6 +5231,7 @@ export class WebServer extends EventEmitter {
       // The routes answer until `app.close()` returns, so a post after the flush above
       // would otherwise sit in an unref'd debounce timer and never reach disk.
       agentInboxPersistence.flush();
+      attentionPersistence.flush();
     }
   }
 }

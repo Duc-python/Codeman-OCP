@@ -268,6 +268,10 @@ const _SSE_HANDLER_MAP = [
   [SSE_EVENTS.APPROVAL_UPDATED, '_onApprovalUpdated'],
   [SSE_EVENTS.APPROVAL_RESOLVED, '_onApprovalResolved'],
 
+  // Attention feed (handlers in attention-ui.js)
+  [SSE_EVENTS.ATTENTION_ITEM, '_onAttentionItem'],
+  [SSE_EVENTS.ATTENTION_UPDATED, '_onAttentionUpdated'],
+
   // Subagents (Claude Code background agents)
   [SSE_EVENTS.SUBAGENT_DISCOVERED, '_onSubagentDiscovered'],
   [SSE_EVENTS.SUBAGENT_UPDATED, '_onSubagentUpdated'],
@@ -5517,6 +5521,9 @@ class CodemanApp {
     // Approvals Inbox: re-seed pending prompts from the server so alerts
     // survive reloads and SSE reconnects (methods in approvals-ui.js).
     this.seedApprovals?.();
+
+    // Attention feed: same reload/reconnect story, plus read state (attention-ui.js).
+    this.seedAttention?.();
 
     // Poll the header stats whether or not a session is open (fetchSystemStats skips the call while the
     // stats pill is hidden); starting restarts the interval, so only start it once.

@@ -602,6 +602,56 @@ html.mobile-init .file-browser-panel {
   .btn-icon-header.btn-approvals {
     display: none !important;
   }
+  /* Attention bell: hidden too, but the phone is not without the feed — the home
+     header's Activity button opens the same drawer with the same count. */
+  .btn-icon-header.btn-attention {
+    display: none !important;
+  }
+  .attention-drawer {
+    width: 100vw;
+    max-width: 100vw;
+    box-shadow: none;
+  }
+  .mobile-overview-activity {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    min-height: 40px;
+    margin-left: auto;
+    margin-right: 0.25rem;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: transparent;
+    color: var(--text-dim);
+    cursor: pointer;
+  }
+  .mobile-overview-activity:active {
+    background: rgba(255, 255, 255, 0.06);
+  }
+  .mobile-overview-activity svg {
+    width: 18px;
+    height: 18px;
+  }
+  .mobile-overview-activity-count {
+    position: absolute;
+    top: -3px;
+    right: -3px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 8px;
+    background: var(--accent);
+    color: var(--bg);
+    font-size: 0.6rem;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+  }
   /* Split-pane is hidden here too, but the AUTHORITATIVE hard gate is the
      wider `@media (max-width: 1179px)` rule in styles.css — this file only
      loads up to 1023px, which does not cover the 1024-1179px tablet range
