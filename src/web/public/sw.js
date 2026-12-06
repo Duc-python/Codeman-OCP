@@ -141,14 +141,24 @@ self.addEventListener('push', (event) => {
     return;
   }
 
-  const { title, hostTitle, body, tag, sessionId, approvalId, urgency, actions } = payload;
+  const { title, hostTitle, body, tag, sessionId, approvalId, urgency, actions, url } = payload;
+  // The server names the deep link it wants opened (`#task=` when the session
+  // has an accessible task, otherwise `#session=`). A hash-only URL is relative
+  // to the app root, not to the worker script, so prefix it with the mount.
+  const targetUrl = url
+    ? url[0] === '#'
+      ? B('/') + url
+      : B(url)
+    : sessionId
+      ? B(`/?session=${sessionId}`)
+      : B('/');
 
   const options = {
     body: body || '',
     tag: tag || 'codeman-default',
     icon: B('/icon-192.png'),
     badge: B('/icon-192.png'),
-    data: { sessionId, approvalId, url: sessionId ? B(`/?session=${sessionId}`) : B('/') },
+    data: { sessionId, approvalId, url: targetUrl },
     renotify: true,
     requireInteraction: urgency === 'critical',
   };
